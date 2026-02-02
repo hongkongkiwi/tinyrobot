@@ -1,0 +1,302 @@
+---
+title: Tools Reference
+description: Built-in tool reference for Tinyrobot
+---
+
+# Tools Reference
+
+Tinyrobot provides a set of built-in tools that plugins and the gateway can use.
+
+## Core Tools
+
+### Memory/RAG Tools
+
+#### `memory_search`
+
+Search the memory store for relevant information.
+
+```typescript
+// TypeScript
+const results = await tools.memory_search({
+  query: "previous conversation about project X",
+  limit: 5,
+  threshold: 0.7
+});
+```
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| query | string | Yes | Search query |
+| limit | number | No | Max results (default: 5) |
+| threshold | number | No | Similarity threshold (0-1) |
+| filter | object | No | Metadata filters |
+
+Returns:
+```json
+{
+  "results": [
+    {
+      "content": "...",
+      "score": 0.92,
+      "metadata": {"source": "chat", "timestamp": "..."}
+    }
+  ],
+  "total": 10
+}
+```
+
+#### `memory_store`
+
+Store new information in memory.
+
+```typescript
+const result = await tools.memory_store({
+  content: "User prefers dark mode and uses VS Code",
+  metadata: { category: "preferences", user_id: "u123" }
+});
+```
+
+#### `memory_clear`
+
+Clear memory entries.
+
+```typescript
+// Clear all
+await tools.memory_clear({});
+
+// Clear by filter
+await tools.memory_clear({
+  filter: { category: "temporary" }
+});
+```
+
+---
+
+### File Operations
+
+#### `file_read`
+
+Read file contents.
+
+```typescript
+const content = await tools.file_read({
+  path: "/path/to/file.txt",
+  encoding: "utf-8"
+});
+```
+
+#### `file_write`
+
+Write file contents.
+
+```typescript
+await tools.file_write({
+  path: "/path/to/output.json",
+  content: JSON.stringify(data),
+  mode: "overwrite" // or "append"
+});
+```
+
+#### `file_list`
+
+List directory contents.
+
+```typescript
+const files = await tools.file_list({
+  path: "/path/to/directory",
+  recursive: false,
+  pattern: "*.txt"
+});
+```
+
+#### `file_delete`
+
+Delete a file.
+
+```typescript
+await tools.file_delete({
+  path: "/path/to/file.txt"
+});
+```
+
+---
+
+### Browser Automation
+
+#### `browser_navigate`
+
+Navigate to a URL.
+
+```typescript
+await tools.browser_navigate({
+  url: "https://example.com",
+  wait_until: "domcontentloaded" // or "networkidle", "load"
+});
+```
+
+#### `browser_screenshot`
+
+Take a screenshot.
+
+```typescript
+const screenshot = await tools.browser_screenshot({
+  full_page: false,
+  element: "nav" // optional CSS selector
+});
+```
+
+#### `browser_click`
+
+Click an element.
+
+```typescript
+await tools.browser_click({
+  selector: "#submit-button",
+  button: "left",
+  double_click: false
+});
+```
+
+#### `browser_type`
+
+Type text into an input.
+
+```typescript
+await tools.browser_type({
+  selector: "#search-input",
+  text: "search query",
+  submit: true
+});
+```
+
+---
+
+### Web Search
+
+#### `web_search`
+
+Search the web.
+
+```typescript
+const results = await tools.web_search({
+  query: "Rust WASM tutorial",
+  num_results: 10,
+  safe_search: true
+});
+```
+
+Returns:
+```json
+{
+  "results": [
+    {
+      "title": "Rust WASM Tutorial",
+      "url": "https://...",
+      "snippet": "Learn Rust WASM...",
+      "source": "google"
+    }
+  ]
+}
+```
+
+#### `web_fetch`
+
+Fetch a URL's content.
+
+```typescript
+const page = await tools.web_fetch({
+  url: "https://example.com/article",
+  timeout: 30000,
+  headers: {}
+});
+```
+
+---
+
+### Process Execution
+
+#### `process_run`
+
+Run a shell command.
+
+```typescript
+const result = await tools.process_run({
+  command: "ls -la",
+  timeout: 10000,
+  working_dir: "/tmp"
+});
+```
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| command | string | Command to execute |
+| timeout | number | Max execution time (ms) |
+| working_dir | string | Working directory |
+| env | object | Environment variables |
+| capture_output | boolean | Capture stdout/stderr |
+
+---
+
+### Network Tools
+
+#### `http_request`
+
+Make HTTP requests.
+
+```typescript
+const response = await tools.http_request({
+  method: "GET",
+  url: "https://api.example.com/data",
+  headers: { "Authorization": "Bearer token" },
+  timeout: 30000
+});
+```
+
+#### `http_request_stream`
+
+Stream large HTTP responses.
+
+```typescript
+const stream = await tools.http_request_stream({
+  url: "https://example.com/large-file.zip",
+  chunk_size: 8192
+});
+```
+
+---
+
+## Tool Categories
+
+| Category | Tools |
+|----------|-------|
+| **Memory** | memory_search, memory_store, memory_clear |
+| **Files** | file_read, file_write, file_list, file_delete |
+| **Browser** | browser_navigate, browser_screenshot, browser_click, browser_type |
+| **Web** | web_search, web_fetch, http_request |
+| **Process** | process_run |
+
+---
+
+## Tool Permissions
+
+Tools require capabilities to be enabled in plugin configuration:
+
+```json5
+{
+  capabilities: {
+    tools: {
+      memory: true,
+      files: { read: true, write: true },
+      browser: true,
+      web: true,
+      process: false
+    }
+  }
+}
+```
+
+---
+
+## Custom Tools
+
+Plugins can register custom tools. See [Plugin Development](plugin-development.mdx) for details.

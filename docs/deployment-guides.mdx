@@ -1,0 +1,450 @@
+---
+title: Deployment Guides
+description: Production deployment guides for Tinyrobot
+---
+
+# Deployment Guides
+
+This guide covers deploying Tinyrobot in various production environments.
+
+## Production Checklist
+
+Before deploying to production, ensure:
+
+- [ ] TLS/SSL configured
+- [ ] Strong authentication enabled
+- [ ] Rate limiting configured
+- [ ] Logging and monitoring set up
+- [ ] Backup strategy in place
+- [ ] Disaster recovery plan tested
+- [ ] Resource limits configured
+
+---
+
+## Docker Deployment
+
+### Quick Start
+
+```bash
+# Build image
+docker build -t tinyrobot:latest .
+
+# Run container
+docker run -d \
+  --name tinyrobot \
+  -p 8080:8080 \
+  -v tinyrobot-data:/data \
+  -e TINYROBOT_HOST=0.0.0.0 \
+  tinyrobot:latest
+```
+
+### Docker Compose
+
+```yaml
+# docker-compose.yml
+version: '3.8'
+
+services:
+  tinyrobot:
+    image: tinyrobot:latest
+    ports:
+      - "8080:8080"
+    volumes:
+      - tinyrobot-data:/data
+      - ./config.json5:/app/config.json5:ro
+    environment:
+      - TINYROBOT_HOST=0.0.0.0
+      - TINYROBOT_LOG_LEVEL=info
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  tinyrobot-data:
+```
+
+### Production Docker Image
+
+```dockerfile
+# Dockerfile.prod
+FROM rust:1.75-alpine AS builder
+
+WORKDIR /app
+COPY . .
+RUN cargo build --release --features keychain
+
+FROM alpine:3.19
+
+RUN apk add --no-cache curl ca-certificates
+
+WORKDIR /app
+COPY --from=builder /app/target/release/tinyrobot .
+COPY --from=builder /app/tinyrobot.example.json5 .
+
+RUN adduser -D tinyrobot && \
+    chown -R tinyrobot:tinyrobot /app
+
+USER tinyrobot
+
+EXPOSE 8080
+
+CMD ["./tinyrobot", "start", "--config", "tinyrobot.example.json5"]
+```
+
+---
+
+## Kubernetes Deployment
+
+### Basic Deployment
+
+```yaml
+# tinyrobot-deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tinyrobot
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: tinyrobot
+  template:
+    metadata:
+      labels:
+        app: tinyrobot
+    spec:
+      containers:
+      - name: tinyrobot
+        image: tinyrobot:latest
+        ports:
+        - containerPort: 8080
+        env:
+        - name: TINYROBOT_HOST
+          value: "0.0.0.0"
+        - name: TINYROBOT_LOG_LEVEL
+          value: "info"
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        volumeMounts:
+        - name: data
+          mountPath: /data
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: tinyrobot-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tinyrobot
+spec:
+  selector:
+    app: tinyrobot
+  ports:
+  - port: 80
+    targetPort: 8080
+  type: LoadBalancer
+```
+
+### Horizontal Pod Autoscaler
+
+```yaml
+# tinyrobot-hpa.yaml
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: tinyrobot
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: tinyrobot
+  minReplicas: 3
+  maxReplicas: 10
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+```
+
+---
+
+## Systemd Service
+
+### Installation
+
+```bash
+# Create service user
+sudo useradd -r -s /sbin/nologin tinyrobot
+
+# Create directories
+sudo mkdir -p /opt/tinyrobot
+sudo mkdir -p /var/lib/tinyrobot
+sudo mkdir -p /var/log/tinyrobot
+
+# Install binary
+sudo cp target/release/tinyrobot /opt/tinyrobot/
+sudo cp tinyrobot.example.json5 /opt/tinyrobot/config.json5
+
+# Set permissions
+sudo chown -R tinyrobot:tinyrobot /opt/tinyrobot
+sudo chown -R tinyrobot:tinyrobot /var/lib/tinyrobot
+sudo chown -R tinyrobot:tinyrobot /var/log/tinyrobot
+```
+
+### Service File
+
+```ini
+# /etc/systemd/system/tinyrobot.service
+[Unit]
+Description=Tinyrobot Gateway Service
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=tinyrobot
+Group=tinyrobot
+WorkingDirectory=/opt/tinyrobot
+ExecStart=/opt/tinyrobot/tinyrobot start --config /opt/tinyrobot/config.json5
+Restart=always
+RestartSec=10
+
+# Security hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/tinyrobot /var/log/tinyrobot
+
+# Environment
+Environment=TINYROBOT_HOST=0.0.0.0
+Environment=TINYROBOT_LOG_LEVEL=info
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=tinyrobot
+
+[Install]
+WantedBy=multi-user.target
+```
+
+### Enable and Start
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable tinyrobot
+sudo systemctl start tinyrobot
+sudo systemctl status tinyrobot
+```
+
+---
+
+## Reverse Proxy Configuration
+
+### Nginx
+
+```nginx
+# /etc/nginx/conf.d/tinyrobot.conf
+upstream tinyrobot {
+    server 127.0.0.1:8080;
+    keepalive 32;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name api.example.com;
+
+    ssl_certificate /etc/ssl/certs/example.com.crt;
+    ssl_certificate_key /etc/ssl/private/example.com.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    location / {
+        proxy_pass http://tinyrobot;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+
+        # WebSocket support
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+
+        # Timeouts
+        proxy_connect_timeout 60s;
+        proxy_send_timeout 60s;
+        proxy_read_timeout 300s;
+    }
+}
+```
+
+### Traefik
+
+```yaml
+# docker-compose.traefik.yml
+version: '3.8'
+
+services:
+  tinyrobot:
+    image: tinyrobot:latest
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.tinyrobot.rule=Host(`api.example.com`)"
+      - "traefik.http.routers.tinyrobot.tls.certresolver=letsencrypt"
+      - "traefik.http.services.tinyrobot.loadbalancer.server.port=8080"
+```
+
+---
+
+## Environment-Specific Configuration
+
+### Development
+
+```bash
+TINYROBOT_LOG_LEVEL=debug
+TINYROBOT_HOST=127.0.0.1
+TINYROBOT_PORT=8080
+```
+
+### Staging
+
+```bash
+TINYROBOT_LOG_LEVEL=info
+TINYROBOT_HOST=0.0.0.0
+TINYROBOT_PORT=8080
+TINYROBOT_RATE_LIMIT_ENABLED=true
+```
+
+### Production
+
+```bash
+TINYROBOT_LOG_LEVEL=warn
+TINYROBOT_HOST=0.0.0.0
+TINYROBOT_PORT=8080
+TINYROBOT_TLS_ENABLED=true
+TINYROBOT_TLS_CERT=/etc/ssl/tinyrobot/cert.pem
+TINYROBOT_TLS_KEY=/etc/ssl/tinyrobot/key.pem
+TINYROBOT_RATE_LIMIT_ENABLED=true
+TINYROBOT_AUDIT_LOGGING=true
+```
+
+---
+
+## Security Hardening
+
+### Firewall Rules
+
+```bash
+# UFW
+sudo ufw allow 22/tcp
+sudo ufw allow 443/tcp
+sudo ufw deny 8080/tcp
+sudo ufw enable
+```
+
+### Fail2ban
+
+```ini
+# /etc/fail2ban/filter.d/tinyrobot.conf
+[Definition]
+failregex = ^.*ERROR.*Client IP: <HOST>.*$
+            ^.*Rate limit exceeded.*<HOST>.*$
+ignoreregex = ^.*127\.0\.0\.1.*$
+```
+
+```ini
+# /etc/fail2ban/jail.local
+[tinyrobot]
+enabled = true
+port = http,https
+filter = tinyrobot
+logpath = /var/log/tinyrobot/*.log
+maxretry = 5
+findtime = 600
+bantime = 3600
+```
+
+---
+
+## Monitoring
+
+### Prometheus Metrics
+
+Enable metrics endpoint:
+
+```bash
+tinyrobot start --metrics-enabled --metrics-port 9090
+```
+
+Prometheus scrape config:
+
+```yaml
+scrape_configs:
+  - job_name: tinyrobot
+    static_configs:
+      - targets: ['localhost:9090']
+```
+
+### Health Checks
+
+```bash
+# Basic health
+curl http://localhost:8080/health
+
+# Detailed status
+curl http://localhost:8080/status
+```
+
+---
+
+## Backup and Recovery
+
+### Backup Script
+
+```bash
+#!/bin/bash
+# backup-tinyrobot.sh
+
+DATE=$(date +%Y%m%d_%H%M%S)
+BACKUP_DIR="/backup/tinyrobot"
+
+# Create backup directory
+mkdir -p $BACKUP_DIR
+
+# Backup config
+cp ~/.tinyrobot/config.json5 $BACKUP_DIR/config_$DATE.json5
+
+# Backup credentials (encrypted)
+tar -czf $BACKUP_DIR/credentials_$DATE.tar.gz ~/.tinyrobot/credentials/
+
+# Backup memory
+tar -czf $BACKUP_DIR/memory_$DATE.tar.gz ~/.tinyrobot/memory/
+
+# Cleanup old backups (keep 7 days)
+find $BACKUP_DIR -name "*.gz" -mtime +7 -delete
+find $BACKUP_DIR -name "*.json5" -mtime +7 -delete
+
+echo "Backup completed: $DATE"
+```
+
+### Restore
+
+```bash
+# Restore from backup
+tar -xzf backup/credentials_20240101_000000.tar.gz -C ~/
+tar -xzf backup/memory_20240101_000000.tar.gz -C ~/
+```

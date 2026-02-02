@@ -1,0 +1,253 @@
+---
+title: Core Concepts
+description: Core architectural concepts of Tinyrobot
+---
+
+# Core Concepts
+
+This document explains the fundamental concepts and architecture of Tinyrobot.
+
+## System Architecture
+
+Tinyrobot follows a modular architecture designed for extensibility and security.
+
+### Component Diagram
+
+```
+┌─────────────────────────────────────────────────────────────────────┐
+│                         Tinyrobot Gateway                            │
+├─────────────────────────────────────────────────────────────────────┤
+│                                                                       │
+│  ┌──────────────────┐  ┌──────────────────┐  ┌──────────────────┐   │
+│  │    HTTP Server   │  │  WebSocket Server│  │     CLI Server   │   │
+│  │   (REST API)     │  │   (JSON-RPC)     │  │  (Interactive)   │   │
+│  └────────┬─────────┘  └────────┬─────────┘  └────────┬─────────┘   │
+│           │                     │                     │              │
+│           └─────────────────────┼─────────────────────┘              │
+│                                 │                                    │
+│                           ┌─────▼─────┐                              │
+│                           │   Router  │                              │
+│                           │   Layer   │                              │
+│                           └─────┬─────┘                              │
+│                                 │                                    │
+│  ┌──────────────────────────────┼──────────────────────────────┐    │
+│  │                     ┌────────▼────────┐                     │    │
+│  │                     │  Plugin Runtime │                     │    │
+│  │                     │  (WASM Engine)  │                     │    │
+│  │                     └────────┬────────┘                     │    │
+│  │                              │                              │    │
+│  │  ┌──────────┐  ┌──────────┐  │  ┌──────────┐  ┌──────────┐ │    │
+│  │  │  Rust    │  │   Go     │  │  │ TypeScript│ │  Native  │ │    │
+│  │  │ Plugins  │  │ Plugins  │  │  │ Plugins  │ │  Tools   │ │    │
+│  │  └──────────┘  └──────────┘  │  └──────────┘  └──────────┘ │    │
+│  │                             │                              │    │
+│  └─────────────────────────────┼──────────────────────────────┘    │
+│                                │                                       │
+│  ┌─────────────────────────────┼──────────────────────────────┐    │
+│  │                     ┌────────▼────────┐                     │    │
+│  │                     │  Capability     │                     │    │
+│  │                     │  Enforcer       │                     │    │
+│  │                     └────────┬────────┘                     │    │
+│  │                              │                              │    │
+│  │  ┌──────────┐  ┌──────────┐  │  ┌──────────┐  ┌──────────┐ │    │
+│  │  │ Credential│  │  Memory  │  │ │ Rate     │  │ Logging  │ │    │
+│  │  │ Storage   │  │  Store   │  │ │ Limiter  │  │ System   │ │    │
+│  │  └──────────┘  └──────────┘  │ └──────────┘  └──────────┘ │    │
+│  └──────────────────────────────┴──────────────────────────────┘    │
+└─────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## Plugin System
+
+### What are Plugins?
+
+Plugins are WebAssembly modules that extend Tinyrobot's functionality. They can:
+
+- Define custom tools
+- Handle webhooks
+- Implement channel integrations
+- Add new capabilities
+
+### Supported Languages
+
+| Language | Runtime | Compilation |
+|----------|---------|-------------|
+| Rust | wasmtime | `rustup target add wasm32-wasi` |
+| Go | wasmtime | `tinygo build -target wasi` |
+| TypeScript | QuickJS | Native JS files |
+
+### Plugin Isolation
+
+Each plugin runs in its own sandbox with:
+
+- **Memory Limit**: 64MB per plugin
+- **CPU Time**: 30 seconds per function call
+- **Network**: SSRF protection enabled
+- **Storage**: Isolated filesystem sandbox
+- **Credentials**: Plugin-prefixed access only
+
+---
+
+## Capability System
+
+Tinyrobot uses a capability-based security model. Plugins declare required capabilities:
+
+```json5
+{
+  "plugin": {
+    "name": "my-plugin",
+    "version": "1.0.0",
+    "capabilities": {
+      "http": {
+        "requests_per_minute": 100
+      },
+      "files": {
+        "read": true,
+        "write": true,
+        "max_file_size": "10MB"
+      },
+      "memory": true,
+      "credentials": ["api_keys"]
+    }
+  }
+}
+```
+
+---
+
+## Data Flow
+
+### Request Flow
+
+```
+Client Request
+     │
+     ▼
+┌────────────┐
+│  HTTP/WS   │  ──► Validate auth
+└─────┬──────┘
+      │
+      ▼
+┌────────────┐
+│  Router    │  ──► Route to handler
+└─────┬──────┘
+      │
+      ▼
+┌────────────┐
+│  Rate      │  ──► Check limits
+│  Limiter   │
+└─────┬──────┘
+      │
+      ▼
+┌────────────┐
+│  Plugin    │  ──► Execute in WASM
+│  Runtime   │
+└─────┬──────┘
+      │
+      ▼
+┌────────────┐
+│  Response  │  ──► Return to client
+└────────────┘
+```
+
+### Streaming Response
+
+For long-running operations, Tinyrobot supports streaming:
+
+```json
+// Client sends request with stream: true
+{"method": "chat.completion", "params": {"stream": true}}
+
+// Server sends chunks
+{"type": "chunk", "content": "H"}
+{"type": "chunk", "content": "He"}
+{"type": "chunk", "content": "Hel"}
+...
+{"type": "done"}
+```
+
+---
+
+## Configuration
+
+### Hierarchical Config
+
+```
+Global Config (~/.tinyrobot/config.json5)
+     │
+     ├── Model Config
+     ├── Plugin Config
+     └── Channel Config
+```
+
+### Environment Variables
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `TINYROBOT_HOST` | Server host | `127.0.0.1` |
+| `TINYROBOT_PORT` | Server port | `8080` |
+| `TINYROBOT_DATA_DIR` | Data directory | `~/.tinyrobot` |
+| `TINYROBOT_LOG_LEVEL` | Log level | `info` |
+
+---
+
+## Security Model
+
+### Defense in Depth
+
+1. **Network Level**
+   - SSRF protection blocks internal IPs
+   - DNS rebinding protection
+   - TLS encryption
+
+2. **Plugin Level**
+   - Capability-based access
+   - Resource limits
+   - Timeout enforcement
+
+3. **Data Level**
+   - Encrypted credentials
+   - Credential isolation
+   - Audit logging
+
+### Credential Isolation
+
+Plugins can only access credentials prefixed with their ID:
+
+```
+Plugin: "github-integration"
+Can access: "github-integration:token", "github-integration:secret"
+Cannot access: "other-plugin:token"
+```
+
+---
+
+## Performance
+
+### Async Architecture
+
+Tinyrobot uses Tokio for async I/O:
+
+- Non-blocking network operations
+- Connection pooling for databases
+- Parallel plugin execution
+
+### Resource Management
+
+| Resource | Limit | Behavior |
+|----------|-------|----------|
+| Memory | 64MB/plugin | OOM kill |
+| CPU | 30s/call | Timeout |
+| HTTP | 100/min | Rate limit |
+| WebSocket | 1000 conn | Max connections |
+
+---
+
+## Next Steps
+
+- **[Getting Started](getting-started.mdx)** - Install and configure
+- **[Plugin Development](plugin-development.mdx)** - Create plugins
+- **[API Reference](api-reference.mdx)** - HTTP/WebSocket APIs
+- **[Tools Reference](tools-reference.mdx)** - Built-in tools

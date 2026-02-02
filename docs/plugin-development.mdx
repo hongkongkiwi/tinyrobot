@@ -1,0 +1,489 @@
+---
+title: Plugin Development
+description: Guide for developing Tinyrobot plugins
+---
+
+# Plugin Development Guide
+
+This guide covers how to develop plugins for Tinyrobot using Rust, Go, and TypeScript.
+
+## Overview
+
+Plugins are WebAssembly modules that extend Tinyrobot's functionality. They can:
+
+- Define custom tools
+- Handle webhooks
+- Implement channel integrations
+- Add new capabilities
+
+---
+
+## Rust Plugins
+
+### Setup
+
+```bash
+# Create a new library crate
+cargo new --lib my-tinyrobot-plugin
+cd my-tinyrobot-plugin
+
+# Add WASM target
+rustup target add wasm32-wasi
+```
+
+### Cargo.toml
+
+```toml
+[package]
+name = "my-tinyrobot-plugin"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tinyrobot-sdk = "0.1"  # Optional: SDK for easier development
+```
+
+### Basic Plugin Structure
+
+```rust
+use tinyrobot_sdk::prelude::*;
+use serde::{Deserialize, Serialize};
+
+// Plugin metadata
+#[no_mangle]
+pub static PLUGIN_NAME: &str = "my-plugin";
+
+#[no_mangle]
+pub static PLUGIN_VERSION: &str = "0.1.0";
+
+#[no_mangle]
+pub static PLUGIN_DESCRIPTION: &str = "My first Tinyrobot plugin";
+
+// Define tool input/output types
+#[derive(Serialize, Deserialize)]
+pub struct AddInput {
+    pub a: i32,
+    pub b: i32,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct AddOutput {
+    pub result: i32,
+}
+
+// Tool function
+#[no_mangle]
+pub extern "C" fn add(args: &[u8]) -> Result<Vec<u8>, String> {
+    let input: AddInput = serde_json::from_slice(args)
+        .map_err(|e| format!("Failed to parse input: {}", e))?;
+
+    let result = input.a + input.b;
+
+    let output = AddOutput { result };
+    serde_json::to_vec(&output).map_err(|e| e.to_string())
+}
+
+// Plugin initialization
+#[no_mangle]
+pub extern "C" fn init() -> Result<(), String> {
+    log_message("info", "My plugin initialized");
+    Ok(())
+}
+
+// Plugin cleanup
+#[no_mangle]
+pub extern "C" fn shutdown() -> Result<(), String> {
+    log_message("info", "My plugin shutting down");
+    Ok(())
+}
+
+// Helper function for logging
+fn log_message(level: &str, message: &str) {
+    // Use the host-provided logging function
+    unsafe {
+        tinyrobot_sdk::host::log_message(level.as_ptr(), message.as_ptr());
+    }
+}
+```
+
+### Building
+
+```bash
+cargo build --target wasm32-wasi --release
+```
+
+Output: `target/wasm32-wasi/release/my_tinyrobot_plugin.wasm`
+
+---
+
+## Go Plugins
+
+### Setup
+
+```bash
+# Install TinyGo
+brew install tinygo
+
+# Create module
+mkdir my-go-plugin && cd my-go-plugin
+go mod init my-go-plugin
+```
+
+### Plugin Implementation
+
+```go
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+)
+
+//export PLUGIN_NAME
+var PLUGIN_NAME = "my-go-plugin"
+
+//export PLUGIN_VERSION
+var PLUGIN_VERSION = "0.1.0"
+
+//export PLUGIN_DESCRIPTION
+var PLUGIN_DESCRIPTION = "My Go plugin for Tinyrobot"
+
+// AddInput represents input for the add tool
+type AddInput struct {
+	A int `json:"a"`
+	B int `json:"b"`
+}
+
+// AddOutput represents output from the add tool
+type AddOutput struct {
+	Result int `json:"result"`
+}
+
+//export add
+func add(args *byte, argsLen int) *byte {
+	// Parse input
+	input := AddInput{}
+	err := json.Unmarshal(args[:argsLen], &input)
+	if err != nil {
+		return errorResponse(err)
+	}
+
+	// Perform calculation
+	result := input.A + input.B
+
+	// Return result
+	output := AddOutput{Result: result}
+	data, err := json.Marshal(output)
+	if err != nil {
+		return errorResponse(err)
+	}
+	return data
+}
+
+//export init
+func init() {
+	// Plugin initialization
+	fmt.Println("My Go plugin initialized")
+}
+
+//export shutdown
+func shutdown() {
+	// Plugin cleanup
+	fmt.Println("My Go plugin shutting down")
+}
+
+func errorResponse(err error) *byte {
+	data, _ := json.Marshal(map[string]string{
+		"error": err.Error(),
+	})
+	return data
+}
+
+func main() {
+	// Required for TinyGo WASI
+}
+```
+
+### Building
+
+```bash
+tinygo build -target wasi -o my-go-plugin.wasm main.go
+```
+
+---
+
+## TypeScript Plugins
+
+TypeScript/JavaScript plugins run via QuickJS WASM.
+
+### Plugin Implementation
+
+```javascript
+// my-ts-plugin.js
+
+const PLUGIN_NAME = "my-ts-plugin";
+const PLUGIN_VERSION = "0.1.0";
+const PLUGIN_DESCRIPTION = "My JavaScript plugin";
+
+// Tool: greet
+function greet(name, prefix = "Hello") {
+    return { greeting: `${prefix}, ${name}!` };
+}
+
+// Tool: calculate
+function calculate(a, b, operation = "add") {
+    const ops = {
+        add: a + b,
+        subtract: a - b,
+        multiply: a * b,
+        divide: b !== 0 ? a / b : null
+    };
+    return { operation, result: ops[operation] || null };
+}
+
+// Tool: fetch_url
+async function fetch_url(url) {
+    // Using built-in fetch
+    const response = await fetch(url, {
+        headers: {
+            'User-Agent': 'Tinyrobot-Plugin'
+        }
+    });
+    const text = await response.text();
+    return { content: text.substring(0, 1000), status: response.status };
+}
+
+// Plugin info
+function getInfo() {
+    return {
+        name: PLUGIN_NAME,
+        version: PLUGIN_VERSION,
+        tools: ["greet", "calculate", "fetch_url", "getInfo"]
+    };
+}
+
+// Lifecycle hooks
+function init() {
+    console.log("Plugin initialized");
+    return { status: "initialized" };
+}
+
+function shutdown() {
+    return { status: "shutdown" };
+}
+
+// Main entry point
+function handleTool(toolName, argsJson) {
+    const args = argsJson ? JSON.parse(argsJson) : {};
+
+    const tools = {
+        greet: () => greet(args.name, args.prefix),
+        calculate: () => calculate(args.a, args.b, args.operation),
+        fetch_url: () => fetch_url(args.url),
+        getInfo: () => getInfo()
+    };
+
+    if (!tools[toolName]) {
+        return JSON.stringify({ error: `Unknown tool: ${toolName}` });
+    }
+
+    try {
+        const result = tools[toolName]();
+        if (result instanceof Promise) {
+            return result.then(r => JSON.stringify(r))
+                        .catch(e => JSON.stringify({ error: e.message }));
+        }
+        return JSON.stringify(result);
+    } catch (error) {
+        return JSON.stringify({ error: error.message });
+    }
+}
+```
+
+---
+
+## Plugin Configuration
+
+### manifest.json
+
+Each plugin should have a manifest:
+
+```json
+{
+  "name": "my-plugin",
+  "version": "0.1.0",
+  "description": "My plugin description",
+  "author": "Developer Name",
+  "license": "MIT",
+  "capabilities": {
+    "http": {
+      "requests_per_minute": 100
+    },
+    "files": {
+      "read": true,
+      "write": false
+    },
+    "memory": false,
+    "credentials": []
+  },
+  "permissions": ["read_files", "write_files"]
+}
+```
+
+### Install Plugin
+
+```bash
+# Copy plugin to plugins directory
+cp my-plugin.wasm ~/.tinyrobot/plugins/rust/
+
+# Or use CLI
+tinyrobot plugins install my-plugin.wasm
+```
+
+---
+
+## Testing Plugins
+
+### Unit Tests (Rust)
+
+```rust
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_add() {
+        let input = AddInput { a: 5, b: 3 };
+        let args = serde_json::to_vec(&input).unwrap();
+        let result = add(&args).unwrap();
+        let output: AddOutput = serde_json::from_slice(&result).unwrap();
+        assert_eq!(output.result, 8);
+    }
+}
+```
+
+### Integration Tests
+
+```bash
+# Build test plugin
+cargo build --target wasm32-wasi
+
+# Run in test mode
+tinyrobot plugins test --path target/wasm32-wasi/debug/my_plugin.wasm
+```
+
+---
+
+## Best Practices
+
+### 1. Error Handling
+
+```rust
+#[no_mangle]
+pub extern "C" fn my_tool(args: &[u8]) -> Result<Vec<u8>, String> {
+    let input: ToolInput = serde_json::from_slice(args)
+        .map_err(|e| format!("Invalid input: {}", e))?;
+
+    // Validate input
+    if input.value < 0 {
+        return Err("Value must be positive".to_string());
+    }
+
+    // Process
+    let result = process(input.value)?;
+
+    // Return
+    serde_json::to_vec(&result).map_err(|e| e.to_string())
+}
+```
+
+### 2. Logging
+
+```rust
+#[no_mangle]
+pub extern "C" fn my_tool(args: &[u8]) -> Result<Vec<u8>, String> {
+    log_message("info", "Starting my_tool");
+
+    // ... processing ...
+
+    log_message("info", "Completed my_tool");
+    Ok(output)
+}
+```
+
+### 3. Resource Management
+
+```rust
+#[no_mangle]
+pub extern "C" fn shutdown() -> Result<(), String> {
+    // Clean up resources
+    if let Some(conn) = self.connection.take() {
+        conn.close();
+    }
+
+    // Clear caches
+    self.cache.clear();
+
+    Ok(())
+}
+```
+
+---
+
+## Debugging
+
+### Enable Debug Logs
+
+```bash
+tinyrobot start --log-level debug
+```
+
+### Plugin Logs
+
+```bash
+# View plugin logs
+tinyrobot logs --plugin my-plugin
+```
+
+### Test Tool Calls
+
+```bash
+# Call a tool directly
+tinyrobot tools invoke my-plugin add '{"a": 5, "b": 3}'
+```
+
+---
+
+## Publishing
+
+### 1. Package Plugin
+
+```
+my-plugin/
+├── my-plugin.wasm
+├── manifest.json
+└── README.md
+```
+
+### 2. Sign Plugin
+
+```bash
+tinyrobot plugins sign --key private.pem my-plugin.wasm
+```
+
+### 3. Distribute
+
+Upload to plugin registry or share directly.
+
+---
+
+## Next Steps
+
+- [API Reference](api-reference.mdx) - HTTP/WebSocket APIs
+- [Tools Reference](tools-reference.mdx) - Built-in tools
+- [Core Concepts](core-concepts.mdx) - Architecture overview

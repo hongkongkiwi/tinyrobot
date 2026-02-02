@@ -1,0 +1,149 @@
+[package]
+name = "tinyrobot"
+version = "0.1.0"
+edition = "2021"
+description = "A secure, stable Rust alternative to moltbot - your tiny robot assistant"
+license = "MIT"
+
+[workspace]
+exclude = ["frontend-leptos"]
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "fs", "signal", "io-util", "process"] }
+axum = { version = "0.7", features = ["ws"] }
+chrono = { version = "0.4", features = ["serde"] }
+reqwest = { version = "0.12", features = ["rustls-tls", "stream", "json", "blocking", "multipart"], default-features = false }
+hickory-resolver = "0.24"
+url = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+json5 = "0.4"
+regex = "1"
+dirs = "5"
+uuid = { version = "1", features = ["v4"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["json", "env-filter", "time"] }
+keyring = "2"
+wasmtime = { version = "18", features = ["component-model"] }
+thiserror = "1"
+parking_lot = "0.12"
+base64 = "0.22"
+ed25519-dalek = { version = "2", features = ["std"] }
+futures-util = "0.3"
+tokio-util = "0.7"
+async-stream = "0.3"
+async-trait = "0.1"
+bytes = "1"
+getrandom = "0.2"
+hex = "0.4"
+sha2 = "0.10"
+hmac = "0.12"
+aes-gcm = "0.10"
+serde_yaml = "0.9"
+glob = "0.3"
+tempfile = "3"
+quickjs-wasm-sys = { version = "1.2", optional = true }
+lazy_static = "1"
+rand = "0.8"
+
+# Database drivers
+postgres = "0.19"
+redis = "0.25"
+sqlx = { version = "0.8", features = ["postgres", "runtime-tokio", "sqlite"] }
+
+clap = { version = "4", features = ["derive"] }
+
+# TLS support
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = "0.26"
+axum-server = { version = "0.7", features = ["tls-rustls"] }
+rustls-pemfile = "2"
+rcgen = "0.13"
+
+# Leptos web framework
+leptos = "0.8"
+leptos_axum = "0.8"
+leptos_router = "0.8"
+tower = "0.4"
+
+# Additional dependencies
+notify = "6"
+rusqlite = "0.32"
+tokio-tungstenite = "0.24"
+blake3 = "1.5"
+colored = "2.1"
+lettre = { version = "0.11", default-features = false, features = ["tokio1-rustls", "smtp-transport", "builder", "pool", "hostname", "ring", "webpki-roots"] }
+csv = "1.3"
+pbkdf2 = "0.12"
+serde_urlencoded = "0.7"
+urlencoding = "2.1"
+shell-words = "1.1"
+hostname = "0.4"
+num_cpus = "1"
+
+# CLI UI dependencies
+dialoguer = "0.11"
+indicatif = "0.17"
+
+# Missing dependencies for new modules
+dyn-clone = "1.0"
+anyhow = "1.0"
+chrono-tz = "0.10"
+zeroize = { version = "1", features = ["derive"] }
+hkdf = "0.12"
+mdns-sd = "0.11"
+rustls-pki-types = "1"
+flate2 = "1"
+tar = "0.4"
+crc32fast = "1"
+
+# Memory allocators (optional but recommended for better performance)
+mimalloc = { version = "0.1", optional = true }
+tikv-jemallocator = { version = "0.5", optional = true }
+
+# TUI dependencies (optional)
+ratatui = { version = "0.26", default-features = false, features = ["crossterm"], optional = true }
+crossterm = { version = "0.28", optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = "0.52"
+
+[dev-dependencies]
+insta = { version = "1", features = ["json"] }
+tokio-test = "0.4"
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
+
+[features]
+default = ["mimalloc"]
+keychain-tests = []
+secret-service-tests = []
+macos = []
+# Enable TypeScript/JavaScript plugin support (requires wasi-sdk)
+typescript = ["dep:quickjs-wasm-sys"]
+# Enable TUI (requires ratatui API update)
+tui = ["dep:ratatui", "dep:crossterm"]
+# Enable browser automation module
+browser = []
+# Enable AWS SSM credentials backend
+aws-ssm = []
+# Enable pass credentials backend
+pass = []
+# Enable KeePassXC credentials backend
+keepassxc = []
+# Enable AWS credentials backend
+aws = []
+# Enable Azure credentials backend
+azure = []
+# Enable Bedrock LLM provider
+bedrock = []
+# Memory allocators (mimalloc recommended for general use)
+mimalloc = ["dep:mimalloc"]
+jemalloc = ["dep:tikv-jemallocator"]
+
+[lib]
+name = "tinyrobot"
+path = "src/lib.rs"

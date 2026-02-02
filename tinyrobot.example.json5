@@ -1,0 +1,57 @@
+{
+  // LLM Provider Configuration
+  models: {
+    // Default model to use
+    default: "claude-sonnet-4-20250514",
+
+    // Provider configurations
+    providers: {
+      anthropic: {
+        api_key: "${ANTHROPIC_API_KEY}",
+        // Optional: custom base URL for proxy
+        // base_url: "https://proxy.example.com/anthropic"
+      },
+      openai: {
+        api_key: "${OPENAI_API_KEY}",
+        // Optional: organization ID
+        // organization: "${OPENAI_ORG_ID}"
+      },
+      gemini: {
+        api_key: "${GEMINI_API_KEY}",
+      },
+      ollama: {
+        // Local Ollama instance
+        base_url: "http://localhost:11434",
+      },
+      // AWS Bedrock uses credentials from environment or ~/.aws/credentials
+      // bedrock: {
+      //   region: "us-east-1"
+      // }
+    },
+
+    // Model aliases for convenience
+    aliases: {
+      fast: "gpt-4o-mini",
+      smart: "claude-3-opus-20240229",
+      local: "llama3.2",
+    },
+
+    // Failover configuration
+    failover: {
+      enabled: true,
+      max_attempts: 3,
+      provider_order: ["anthropic", "openai", "gemini"],
+    },
+  },
+
+  // Gateway configuration
+  gateway: {
+    port: 18789,
+  },
+
+  // Logging configuration
+  logging: {
+    level: "info",
+    format: "json",
+  },
+}

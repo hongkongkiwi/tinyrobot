@@ -1,0 +1,203 @@
+---
+title: Getting Started
+description: Quick start guide for Tinyrobot
+---
+
+# Getting Started with Tinyrobot
+
+Tinyrobot is a Rust-based gateway that provides a plugin system for extending functionality with WASM-compiled plugins.
+
+## Installation
+
+### From Source
+
+```bash
+# Clone the repository
+git clone https://github.com/hongkongkiwi/tinyrobot.git
+cd tinyrobot
+
+# Build with all features
+cargo build --release --features keychain
+
+# Or install to PATH
+cargo install --path . --features keychain
+```
+
+### Pre-built Binaries
+
+Download binaries from the [releases page](https://github.com/hongkongkiwi/tinyrobot/releases).
+
+## Quick Start
+
+### 1. Initialize Configuration
+
+```bash
+# Interactive setup wizard
+tinyrobot onboard
+
+# Or create config manually
+mkdir -p ~/.tinyrobot
+cp tinyrobot.example.json5 ~/.tinyrobot/config.json5
+```
+
+### 2. Configure LLM Provider
+
+Edit `~/.tinyrobot/config.json5`:
+
+```json5
+{
+  models: {
+    providers: {
+      anthropic: {
+        provider: "anthropic",
+        apiKey: "sk-ant-...",
+        model: "claude-3-5-sonnet-latest",
+        default: true
+      }
+    }
+  }
+}
+```
+
+### 3. Start the Gateway
+
+```bash
+# Start with default settings
+tinyrobot start
+
+# Or with custom config
+tinyrobot start --config /path/to/config.json5
+
+# Daemon mode (background)
+tinyrobot start --daemon
+```
+
+### 4. Verify Installation
+
+```bash
+# Check status
+tinyrobot doctor
+
+# List configured models
+tinyrobot models list
+
+# Test a model
+tinyrobot models test anthropic:claude-3-5-sonnet-latest
+```
+
+## Architecture Overview
+
+```
+┌─────────────────────────────────────────────────────────┐
+│                     Tinyrobot Gateway                    │
+├─────────────────────────────────────────────────────────┤
+│  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────┐ │
+│  │  HTTP    │  │  WebSocket│  │  CLI     │  │ Plugins  │ │
+│  │  Server  │  │  Handler  │  │  Handler │  │  Runtime │ │
+│  └──────────┘  └──────────┘  └──────────┘  └──────────┘ │
+├─────────────────────────────────────────────────────────┤
+│  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────┐ │
+│  │ Memory/  │  │ Credential│  │ Rate     │  │ Logging  │ │
+│  │ RAG      │  │ Storage   │  │ Limiting │  │ System   │ │
+│  └──────────┘  └──────────┘  └──────────┘  └──────────┘ │
+└─────────────────────────────────────────────────────────┘
+```
+
+## Directory Structure
+
+```
+~/.tinyrobot/
+├── config.json5          # Main configuration file
+├── plugins/              # Plugin directory
+│   ├── rust/            # Rust WASM plugins
+│   ├── go/              # Go WASM plugins
+│   └── typescript/      # JavaScript plugins
+├── memory/              # Memory/RAG storage
+├── credentials/         # Encrypted credentials
+└── logs/                # Application logs
+```
+
+## First Plugin
+
+Create your first plugin in less than 5 minutes:
+
+### Rust Plugin
+
+```rust
+// src/lib.rs
+use tinyrobot::tools::prelude::*;
+
+#[no_mangle]
+pub extern "C" fn add(a: i32, b: i32) -> i32 {
+    a + b
+}
+```
+
+Build and install:
+```bash
+cargo build --target wasm32-wasi --release
+cp target/wasm32-wasi/release/my_plugin.wasm ~/.tinyrobot/plugins/rust/
+```
+
+### Use the Plugin
+
+```json5
+{
+  tools: {
+    registry: ["add"]
+  }
+}
+```
+
+## Next Steps
+
+- **[Core Concepts](core-concepts.mdx)** - Understand the architecture
+- **[Tools Reference](tools-reference.mdx)** - Available built-in tools
+- **[Plugin Development](plugin-development.mdx)** - Create your own plugins
+- **[API Reference](api-reference.mdx)** - HTTP API documentation
+- **[Deployment Guides](deployment-guides.mdx)** - Production deployment
+
+## Common Commands
+
+| Command | Description |
+|---------|-------------|
+| `tinyrobot start` | Start the gateway |
+| `tinyrobot stop` | Stop the gateway |
+| `tinyrobot status` | Show gateway status |
+| `tinyrobot doctor` | Run diagnostics |
+| `tinyrobot models add` | Add an LLM model |
+| `tinyrobot plugins list` | List installed plugins |
+| `tinyrobot memory search` | Search memory store |
+| `tinyrobot update` | Check for updates |
+
+## Troubleshooting
+
+### Gateway won't start
+
+```bash
+# Check logs
+tinyrobot doctor
+
+# Check port availability
+lsof -i :8080
+```
+
+### Plugin not loading
+
+```bash
+# Verify plugin file
+file ~/.tinyrobot/plugins/rust/my_plugin.wasm
+
+# Check plugin compatibility
+tinyrobot plugins list --verbose
+```
+
+### Model test fails
+
+```bash
+# Verify API key
+tinyrobot models test anthropic:claude-3-5-sonnet-latest
+
+# Check network connectivity
+curl -H "x-api-key: YOUR_KEY" https://api.anthropic.com/v1/models
+```

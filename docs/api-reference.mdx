@@ -1,0 +1,269 @@
+---
+title: API Reference
+description: HTTP API and WebSocket protocol reference
+---
+
+# API Reference
+
+Tinyrobot provides both HTTP REST and WebSocket APIs for interacting with the gateway.
+
+## HTTP API
+
+### Base URL
+
+```
+http://localhost:8080/v1
+```
+
+### Headers
+
+| Header | Required | Description |
+|--------|----------|-------------|
+| `Content-Type` | Yes | `application/json` |
+| `Authorization` | Yes | `Bearer <token>` |
+| `X-Request-ID` | No | Request tracing ID |
+
+### Endpoints
+
+#### Chat Completions
+
+```
+POST /v1/chat/completions
+```
+
+Request body:
+```json
+{
+  "model": "anthropic:claude-3-5-sonnet-latest",
+  "messages": [
+    {"role": "system", "content": "You are helpful."},
+    {"role": "user", "content": "Hello!"}
+  ],
+  "max_tokens": 1000,
+  "temperature": 0.7,
+  "stream": false
+}
+```
+
+Response:
+```json
+{
+  "id": "chatcmpl-abc123",
+  "object": "chat.completion",
+  "created": 1699000000,
+  "model": "claude-3-5-sonnet-latest",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "Hello! How can I help you?"
+      },
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 10,
+    "completion_tokens": 20,
+    "total_tokens": 30
+  }
+}
+```
+
+#### List Models
+
+```
+GET /v1/models
+```
+
+Response:
+```json
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "claude-3-5-sonnet-latest",
+      "object": "model",
+      "created": 1699000000,
+      "owned_by": "anthropic"
+    }
+  ]
+}
+```
+
+#### Tools/Functions
+
+```
+POST /v1/tools/call
+```
+
+Request:
+```json
+{
+  "name": "calculate",
+  "arguments": {"a": 10, "b": 5, "operation": "add"}
+}
+```
+
+Response:
+```json
+{
+  "result": 15
+}
+```
+
+---
+
+## WebSocket API
+
+### Connection
+
+```
+ws://localhost:8080/ws
+```
+
+### Authentication
+
+Send auth message after connection:
+```json
+{
+  "type": "auth",
+  "token": "your-auth-token"
+}
+```
+
+### Message Format
+
+```json
+{
+  "type": "request|response|event|error",
+  "id": "unique-request-id",
+  "method": "chat.completion",
+  "params": {...},
+  "result": {...}
+}
+```
+
+### Methods
+
+| Method | Description |
+|--------|-------------|
+| `chat.completion` | Stream chat responses |
+| `chat.complete` | Non-streaming chat |
+| `tools.list` | List available tools |
+| `tools.call` | Call a tool function |
+| `memory.search` | Search memory store |
+| `memory.store` | Store new memory |
+
+### Events
+
+| Event | Description |
+|-------|-------------|
+| `chunk` | Streaming response chunk |
+| `done` | Response complete |
+| `error` | Error occurred |
+| `tool_call` | Tool invocation requested |
+
+### Example Session
+
+```json
+// 1. Connect
+{"type": "connect", "client_id": "my-client"}
+
+// 2. Authenticate
+{"type": "auth", "token": " Bearer xxx"}
+
+// 3. Send request
+{
+  "type": "request",
+  "id": "req-1",
+  "method": "chat.completion",
+  "params": {
+    "model": "anthropic:claude",
+    "messages": [{"role": "user", "content": "Hi"}],
+    "stream": true
+  }
+}
+
+// 4. Receive chunks
+{"type": "chunk", "id": "req-1", "delta": {"content": "H"}}
+{"type": "chunk", "id": "req-1", "delta": {"content": "i"}}
+{"type": "chunk", "id": "req-1", "delta": {"content": "!"}}
+{"type": "done", "id": "req-1"}
+```
+
+---
+
+## Webhooks
+
+### Configure Webhook
+
+```
+POST /v1/webhooks
+```
+
+Request:
+```json
+{
+  "url": "https://your-server.com/webhook",
+  "events": ["message_received", "tool_called"],
+  "secret": "webhook-secret-key"
+}
+```
+
+### Webhook Payload
+
+```json
+{
+  "event": "message_received",
+  "timestamp": "2024-01-01T00:00:00Z",
+  "data": {
+    "message_id": "msg-123",
+    "content": "Hello",
+    "channel": "discord",
+    "user_id": "user-456"
+  },
+  "signature": "sha256=..."
+}
+```
+
+Verify signature:
+```bash
+echo -n "payload" | openssl dgst -sha256 -hmac "secret" | cut -d' ' -f2
+```
+
+---
+
+## Rate Limits
+
+| Endpoint | Requests/minute | Burst |
+|----------|-----------------|-------|
+| `/v1/chat/completions` | 100 | 20 |
+| `/v1/tools/*` | 200 | 50 |
+| `/v1/memory/*` | 50 | 10 |
+| WebSocket | 1000/minute | 100 |
+
+---
+
+## Error Codes
+
+| Code | Description |
+|------|-------------|
+| `400` | Bad request |
+| `401` | Unauthorized |
+| `403` | Forbidden |
+| `404` | Not found |
+| `429` | Rate limited |
+| `500` | Internal error |
+| `503` | Service unavailable |
+
+Error response format:
+```json
+{
+  "error": {
+    "code": "RATE_LIMIT_EXCEEDED",
+    "message": "Too many requests",
+    "retry_after": 30
+  }
+}
+```
