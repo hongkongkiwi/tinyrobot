@@ -6,6 +6,25 @@
 //! - GitHub Actions (action.yml)
 //! - OpenClaw skills (SKILL.md)
 
+// OpenClaw skill modules
+pub mod apple_notes;
+pub mod bear_notes;
+pub mod github;
+pub mod nano_pdf;
+pub mod notion;
+pub mod obsidian;
+pub mod onepassword;
+pub mod sherpa_onnx_tts;
+pub mod spotify;
+pub mod weather;
+
+// New skills from openclaw
+pub mod apple_reminders;
+pub mod things_mac;
+pub mod summarize;
+pub mod session_logs;
+
+// Carapace skill management modules
 pub mod clawhub;
 pub mod discovery;
 pub mod import;
@@ -14,6 +33,10 @@ pub mod manifest;
 pub mod registry;
 pub mod skill_md;
 
+// Re-exports from OpenClaw skill modules
+// Note: Each skill module exports its tools directly for use with the ToolRegistry
+
+// Re-exports from carapace skill management modules
 pub use clawhub::*;
 pub use discovery::*;
 pub use import::*;

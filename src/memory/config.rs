@@ -41,6 +41,10 @@ pub struct MemoryConfig {
     /// Privacy configuration
     #[serde(default)]
     pub privacy: PrivacyConfig,
+
+    /// sqlite-vec vector search configuration
+    #[serde(default)]
+    pub vector_search: VectorSearchConfig,
 }
 
 impl Default for MemoryConfig {
@@ -55,6 +59,7 @@ impl Default for MemoryConfig {
             storage_limits: StorageLimitConfig::default(),
             retention: RetentionConfig::default(),
             privacy: PrivacyConfig::default(),
+            vector_search: VectorSearchConfig::default(),
         }
     }
 }
@@ -354,6 +359,34 @@ impl Default for PrivacyConfig {
     }
 }
 
+/// sqlite-vec vector search configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VectorSearchConfig {
+    /// Enable sqlite-vec vector search (disable to use fallback BLOB storage)
+    #[serde(default = "default_vector_search_enabled")]
+    pub enabled: bool,
+    /// Path to sqlite-vec extension library (auto-detected if not provided)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extension_path: Option<String>,
+    /// Embedding dimension (auto-detected from provider if not provided)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub embedding_dimension: Option<usize>,
+}
+
+fn default_vector_search_enabled() -> bool {
+    true
+}
+
+impl Default for VectorSearchConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_vector_search_enabled(),
+            extension_path: None,
+            embedding_dimension: None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,5 +445,57 @@ mod tests {
         assert!(!config.enabled);
         assert!(config.paths.is_empty());
         assert!(!config.exclude_patterns.is_empty());
+    }
+
+    #[test]
+    fn test_vector_search_config_default() {
+        let config = VectorSearchConfig::default();
+        assert!(config.enabled);
+        assert!(config.extension_path.is_none());
+        assert!(config.embedding_dimension.is_none());
+    }
+
+    #[test]
+    fn test_vector_search_config_serialization() {
+        let config = VectorSearchConfig {
+            enabled: true,
+            extension_path: Some("/path/to/extension.so".to_string()),
+            embedding_dimension: Some(384),
+        };
+
+        let json = serde_json::to_string(&config).unwrap();
+        assert!(json.contains("enabled"));
+        assert!(json.contains("extension_path"));
+        assert!(json.contains("embedding_dimension"));
+    }
+
+    #[test]
+    fn test_vector_search_config_deserialization() {
+        let json = r#"{
+            "enabled": true,
+            "extension_path": "/custom/path/libsqlite-vec.dylib",
+            "embedding_dimension": 768
+        }"#;
+
+        let config: VectorSearchConfig = serde_json::from_str(json).unwrap();
+        assert!(config.enabled);
+        assert_eq!(config.extension_path, Some("/custom/path/libsqlite-vec.dylib".to_string()));
+        assert_eq!(config.embedding_dimension, Some(768));
+    }
+
+    #[test]
+    fn test_memory_config_with_vector_search() {
+        let config = MemoryConfig {
+            vector_search: VectorSearchConfig {
+                enabled: true,
+                extension_path: Some("/opt/homebrew/lib/libsqlite-vec.dylib".to_string()),
+                embedding_dimension: Some(768),
+            },
+            ..Default::default()
+        };
+
+        assert!(config.vector_search.enabled);
+        assert!(config.vector_search.extension_path.is_some());
+        assert_eq!(config.vector_search.embedding_dimension, Some(768));
     }
 }

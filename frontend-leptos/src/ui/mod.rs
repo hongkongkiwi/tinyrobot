@@ -26,6 +26,8 @@ pub use leptos_router::path;
 use crate::ui::pages::{
     DashboardPage, PluginsPage, ChannelsPage, ConfigPage,
     AuditPage, ResourcesPage, CredentialsPage, SettingsPage,
+    SessionsPage, SkillsPage, NodesPage, AgentsPage,
+    MetricsPage, StatusPage, DebugPage, LogsPage,
 };
 
 // UI entry point
@@ -50,6 +52,14 @@ pub fn TinyrobotUi() -> impl IntoView {
                     <Route path=path!("/resources") view=ResourcesPage />
                     <Route path=path!("/credentials") view=CredentialsPage />
                     <Route path=path!("/settings") view=SettingsPage />
+                    <Route path=path!("/sessions") view=SessionsPage />
+                    <Route path=path!("/skills") view=SkillsPage />
+                    <Route path=path!("/nodes") view=NodesPage />
+                    <Route path=path!("/agents") view=AgentsPage />
+                    <Route path=path!("/metrics") view=MetricsPage />
+                    <Route path=path!("/status") view=StatusPage />
+                    <Route path=path!("/debug") view=DebugPage />
+                    <Route path=path!("/logs") view=LogsPage />
                 </Routes>
             </Router>
         </AppStateProvider>

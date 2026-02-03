@@ -4,6 +4,12 @@
 
 tinyrobot is a secure, stable Rust alternative to moltbot - your tiny robot assistant.
 
+## Before You Start
+
+- Check `docs/refactor/implementation-plan.md` for dependencies and phase status
+- Announce which file(s) you are taking ownership of
+- If you cannot run required tests, say why and what you ran instead
+
 ## Code Review Cadence
 
 ### Review Triggers
@@ -31,6 +37,15 @@ These require immediate review before integration. Flag completion to the operat
 When completing a security-critical module:
 1. Stop and notify: "Security-critical module complete: [path]. Awaiting review."
 2. Do not proceed to dependent work until review approved.
+3. Add a short comment that states the security property enforced.
+
+### Integration Points
+
+Treat these as review blockers:
+- Data crosses module boundaries
+- Network or IPC boundaries introduced or changed
+- Plugin or hook interfaces changed
+- Authn/Authz data flow modified
 
 ### Light Review (Spot-Check)
 
@@ -62,6 +77,7 @@ Before starting a new phase:
 - nextest has better parallelism and output
 - `just test-one NAME` for specific tests
 - `just test-verbose` for full output
+- If tests are skipped, state the reason and risk
 
 ### Documentation
 - Use code blocks for examples
@@ -113,3 +129,4 @@ Flag these to the operator immediately:
 - Do not hedge; pick the most likely answer
 - 2-3 concrete reasons only
 - Assume effort is planned and funded
+- Ask one clarifying question only if required to proceed

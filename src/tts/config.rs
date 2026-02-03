@@ -55,6 +55,8 @@ pub enum TtsProvider {
     OpenAi,
     /// ElevenLabs TTS
     ElevenLabs,
+    /// Sherpa ONNX (local, offline)
+    SherpaOnnx,
 }
 
 /// TTS configuration
@@ -82,6 +84,10 @@ pub struct TtsConfig {
     pub elevenlabs_api_key: Option<String>,
     /// ElevenLabs voice ID
     pub elevenlabs_voice_id: Option<String>,
+    /// Sherpa ONNX runtime directory (if using SherpaOnnx provider)
+    pub sherpa_onnx_runtime_dir: Option<String>,
+    /// Sherpa ONNX model directory (if using SherpaOnnx provider)
+    pub sherpa_onnx_model_dir: Option<String>,
 }
 
 fn default_speed() -> f32 {
@@ -104,6 +110,8 @@ impl Default for TtsConfig {
             openai_api_key: None,
             elevenlabs_api_key: None,
             elevenlabs_voice_id: None,
+            sherpa_onnx_runtime_dir: None,
+            sherpa_onnx_model_dir: None,
         }
     }
 }
@@ -132,6 +140,20 @@ impl TtsConfig {
             TtsProvider::ElevenLabs => {
                 if self.elevenlabs_api_key.is_none() {
                     return Err("ElevenLabs API key required for ElevenLabs provider".to_string());
+                }
+            }
+            TtsProvider::SherpaOnnx => {
+                // Runtime and model directories are optional (can use env vars)
+                // but should be validated if provided
+                if let Some(runtime_dir) = &self.sherpa_onnx_runtime_dir {
+                    if runtime_dir.trim().is_empty() {
+                        return Err("Sherpa ONNX runtime directory cannot be empty".to_string());
+                    }
+                }
+                if let Some(model_dir) = &self.sherpa_onnx_model_dir {
+                    if model_dir.trim().is_empty() {
+                        return Err("Sherpa ONNX model directory cannot be empty".to_string());
+                    }
                 }
             }
             _ => {}

@@ -18,7 +18,7 @@ pub use config::MemoryConfig;
 pub use embeddings::{EmbeddingProvider, EmbeddingService};
 pub use indexer::{FileIndexer, IndexerEvent};
 pub use search::{MemorySearchResult, SearchService};
-pub use vector::{VectorRecord, VectorStore};
+pub use vector::{VectorRecord, VectorStore, VectorStoreConfig};
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -82,8 +82,13 @@ impl MemoryManager {
             tokio::fs::create_dir_all(parent).await?;
         }
 
-        // Initialize vector store
-        let vector_store = Arc::new(VectorStore::new(&vector_store_path).await?);
+        // Build VectorStoreConfig from MemoryConfig
+        let vector_store_config = VectorStoreConfig::new()
+            .with_enabled(config.vector_search.enabled)
+            .with_extension_path(config.vector_search.extension_path.clone().unwrap_or_default());
+
+        // Initialize vector store with sqlite-vec support
+        let vector_store = Arc::new(VectorStore::new_with_config(&vector_store_path, vector_store_config).await?);
 
         // Initialize embedding service
         let embedding_service =

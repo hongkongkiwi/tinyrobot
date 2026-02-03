@@ -25,6 +25,10 @@ mod agents;
 mod instances;
 mod canvas;
 
+// New enhanced pages
+mod metrics;
+mod status;
+
 // Re-exports
 pub use dashboard::DashboardPage;
 pub use plugins::PluginsPage;
@@ -44,3 +48,5 @@ pub use nodes::NodesPage;
 pub use agents::AgentsPage;
 pub use instances::InstancesPage;
 pub use canvas::CanvasPage;
+pub use metrics::MetricsPage;
+pub use status::StatusPage;

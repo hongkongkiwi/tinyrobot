@@ -223,7 +223,7 @@ mod tests {
     use std::time::Duration;
 
     fn create_test_middleware() -> PairingMiddleware {
-        let registry = Arc::new(PairingRegistry::new(Duration::from_secs(3600)));
+        let registry = Arc::new(PairingRegistry::new());
         PairingMiddleware::new(registry)
     }
 

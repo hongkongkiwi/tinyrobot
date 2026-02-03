@@ -68,7 +68,7 @@ tower = "0.4"
 
 # Additional dependencies
 notify = "6"
-rusqlite = "0.32"
+rusqlite = { version = "0.32", features = ["load_extension"] }
 tokio-tungstenite = "0.24"
 blake3 = "1.5"
 colored = "2.1"
@@ -85,6 +85,9 @@ num_cpus = "1"
 dialoguer = "0.11"
 indicatif = "0.17"
 
+# PDF processing
+lopdf = "0.34"
+
 # Missing dependencies for new modules
 dyn-clone = "1.0"
 anyhow = "1.0"
@@ -96,6 +99,7 @@ rustls-pki-types = "1"
 flate2 = "1"
 tar = "0.4"
 crc32fast = "1"
+shellexpand = "3"
 
 # Memory allocators (optional but recommended for better performance)
 mimalloc = { version = "0.1", optional = true }
@@ -140,6 +144,8 @@ aws = []
 azure = []
 # Enable Bedrock LLM provider
 bedrock = []
+# Enable sandbox module (Docker container isolation)
+sandbox = []
 # Memory allocators (mimalloc recommended for general use)
 mimalloc = ["dep:mimalloc"]
 jemalloc = ["dep:tikv-jemallocator"]

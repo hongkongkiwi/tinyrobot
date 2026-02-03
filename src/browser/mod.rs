@@ -32,6 +32,7 @@ use chromiumoxide::Page;
 use crate::tools::{ToolError, ToolOutput};
 
 pub mod cdp;
+pub mod accessibility;
 
 /// Browser configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -571,6 +572,424 @@ impl BrowserManager {
             max_tabs: self.config.max_tabs,
         }
     }
+
+    /// Get accessibility snapshot of the page
+    pub async fn get_accessibility_snapshot(
+        &self,
+        tab_id: &str,
+    ) -> Result<ToolOutput, ToolError> {
+        self.check_rate_limit()?;
+
+        let tabs = self.tabs.read();
+        let page = tabs
+            .get(tab_id)
+            .ok_or_else(|| ToolError::InvalidParameters(format!("Tab '{}' not found", tab_id)))?;
+
+        // Get the accessibility tree via CDP
+        let tree = self.extract_accessibility_tree(page).await.map_err(|e| {
+            ToolError::ExecutionError(format!("Failed to extract accessibility tree: {}", e))
+        })?;
+
+        let output = serde_json::to_string(&tree).map_err(|e| {
+            ToolError::SerializationError(e)
+        })?;
+
+        Ok(ToolOutput::success(output)
+            .with_metadata("node_count", serde_json::json!(tree.node_count))
+            .with_metadata("interactive_count", serde_json::json!(tree.interactive_count)))
+    }
+
+    /// Get accessibility snapshot for a specific element by selector
+    pub async fn get_element_accessibility(
+        &self,
+        tab_id: &str,
+        selector: &str,
+    ) -> Result<ToolOutput, ToolError> {
+        self.check_rate_limit()?;
+
+        let tabs = self.tabs.read();
+        let page = tabs
+            .get(tab_id)
+            .ok_or_else(|| ToolError::InvalidParameters(format!("Tab '{}' not found", tab_id)))?;
+
+        // Find the element and get its accessibility properties
+        let node = self.extract_element_accessibility(page, selector).await.map_err(|e| {
+            ToolError::ExecutionError(format!("Failed to extract element accessibility: {}", e))
+        })?;
+
+        let output = serde_json::to_string(&node).map_err(|e| {
+            ToolError::SerializationError(e)
+        })?;
+
+        Ok(ToolOutput::success(output))
+    }
+
+    /// Search for elements by text content in accessibility tree
+    pub async fn find_elements_by_text(
+        &self,
+        tab_id: &str,
+        search_text: &str,
+    ) -> Result<ToolOutput, ToolError> {
+        self.check_rate_limit()?;
+
+        let tabs = self.tabs.read();
+        let page = tabs
+            .get(tab_id)
+            .ok_or_else(|| ToolError::InvalidParameters(format!("Tab '{}' not found", tab_id)))?;
+
+        let tree = self.extract_accessibility_tree(page).await.map_err(|e| {
+            ToolError::ExecutionError(format!("Failed to extract accessibility tree: {}", e))
+        })?;
+
+        let matches = accessibility::helpers::find_by_text(&tree, search_text);
+        let results: Vec<serde_json::Value> = matches
+            .iter()
+            .map(|n| {
+                serde_json::json!({
+                    "role": n.role.display_name(),
+                    "name": n.name,
+                    "summary": n.summary()
+                })
+            })
+            .collect();
+
+        Ok(ToolOutput::success(serde_json::to_string(&results).map_err(|e| {
+            ToolError::SerializationError(e)
+        })?)
+            .with_metadata("count", serde_json::json!(matches.len())))
+    }
+
+    /// Get ARIA snapshot as formatted string
+    pub async fn get_aria_snapshot(
+        &self,
+        tab_id: &str,
+        interactive_only: bool,
+    ) -> Result<ToolOutput, ToolError> {
+        self.check_rate_limit()?;
+
+        let tabs = self.tabs.read();
+        let page = tabs
+            .get(tab_id)
+            .ok_or_else(|| ToolError::InvalidParameters(format!("Tab '{}' not found", tab_id)))?;
+
+        let tree = self.extract_accessibility_tree(page).await.map_err(|e| {
+            ToolError::ExecutionError(format!("Failed to extract accessibility tree: {}", e))
+        })?;
+
+        let options = accessibility::AriaSnapshotOptions {
+            interactive_only,
+            include_names: true,
+            ..Default::default()
+        };
+
+        let snapshot = accessibility::helpers::format_aria_snapshot(&tree, &options);
+
+        Ok(ToolOutput::success(snapshot)
+            .with_metadata("interactive_only", serde_json::json!(interactive_only))
+            .with_metadata("node_count", serde_json::json!(tree.node_count)))
+    }
+
+    /// Get accessibility statistics
+    pub async fn get_accessibility_stats(
+        &self,
+        tab_id: &str,
+    ) -> Result<ToolOutput, ToolError> {
+        self.check_rate_limit()?;
+
+        let tabs = self.tabs.read();
+        let page = tabs
+            .get(tab_id)
+            .ok_or_else(|| ToolError::InvalidParameters(format!("Tab '{}' not found", tab_id)))?;
+
+        let tree = self.extract_accessibility_tree(page).await.map_err(|e| {
+            ToolError::ExecutionError(format!("Failed to extract accessibility tree: {}", e))
+        })?;
+
+        let stats = accessibility::helpers::get_tree_stats(&tree);
+
+        let output = serde_json::to_string(&stats).map_err(|e| {
+            ToolError::SerializationError(e)
+        })?;
+
+        Ok(ToolOutput::success(output))
+    }
+
+    /// Extract full accessibility tree from page
+    #[cfg(feature = "browser")]
+    async fn extract_accessibility_tree(
+        &self,
+        page: &Page,
+    ) -> Result<accessibility::AccessibilityTree, String> {
+        use chromiumoxide::cdp::js_protocol::runtime::RemoteObject;
+
+        // Enable accessibility domain
+        let _ = page
+            .evaluate("Accessibility.enable()")
+            .await
+            .map_err(|e| format!("Failed to enable accessibility: {}", e))?;
+
+        // Get full accessibility tree via CDP
+        let result: RemoteObject = page
+            .evaluate(r#"
+                (async () => {
+                    try {
+                        // Use DOM.querySelector to get nodes and build a basic accessibility representation
+                        // This is a fallback when CDP accessibility isn't available
+                        const walker = document.createTreeWalker(
+                            document.body,
+                            NodeFilter.SHOW_ELEMENT,
+                            {
+                                acceptNode: (node) => {
+                                    // Skip hidden elements
+                                    if (node.nodeType !== Node.ELEMENT_NODE) return NodeFilter.FILTER_REJECT;
+                                    const el = node;
+                                    if (el.hidden || getComputedStyle(el).display === 'none' || getComputedStyle(el).visibility === 'hidden') {
+                                        return NodeFilter.FILTER_REJECT;
+                                    }
+                                    return NodeFilter.FILTER_ACCEPT;
+                                }
+                            }
+                        );
+
+                        const nodes = [];
+                        let node;
+                        while ((node = walker.nextNode())) {
+                            const el = node;
+                            const role = el.getAttribute('role') || this.getRole(el) || el.tagName.toLowerCase();
+                            const name = el.getAttribute('aria-label') ||
+                                        el.getAttribute('aria-label') ||
+                                        el.getAttribute('alt') ||
+                                        el.textContent.trim() ||
+                                        el.getAttribute('title') ||
+                                        '';
+
+                            nodes.push({
+                                tag: el.tagName.toLowerCase(),
+                                id: el.id || '',
+                                classes: el.className || '',
+                                role: role,
+                                name: name.substring(0, 200), // Limit name length
+                                text: el.textContent.trim().substring(0, 100),
+                                disabled: el.hasAttribute('disabled'),
+                                readonly: el.hasAttribute('readonly') || el.hasAttribute('aria-readonly')
+                            });
+                        }
+
+                        return { nodes, count: nodes.length };
+                    } catch (e) {
+                        return { error: e.message, nodes: [], count: 0 };
+                    }
+                })().catch(e => ({ error: String(e), nodes: [], count: 0 }))
+            "#)
+            .await
+            .map_err(|e| format!("Failed to evaluate: {}", e))?;
+
+        // Parse the result and build tree
+        let value = result.value.ok_or_else(|| "No value returned".to_string())?;
+
+        // Convert to our accessibility tree structure
+        let tree = self.build_tree_from_js_result(value).await?;
+
+        Ok(tree)
+    }
+
+    /// Build accessibility tree from JavaScript result
+    #[cfg(feature = "browser")]
+    async fn build_tree_from_js_result(
+        &self,
+        value: serde_json::Value,
+    ) -> Result<accessibility::AccessibilityTree, String> {
+        let nodes_value = value.get("nodes").ok_or_else(|| "No nodes array".to_string())?;
+        let nodes: Vec<serde_json::Value> = serde_json::from_value(nodes_value.clone())
+            .map_err(|e| format!("Failed to parse nodes: {}", e))?;
+
+        let mut tree_nodes: std::collections::HashMap<String, accessibility::AccessibilityNode> =
+            std::collections::HashMap::new();
+        let mut interactive_count = 0;
+
+        for (i, node_value) in nodes.iter().enumerate() {
+            let tag = node_value.get("tag").and_then(|v| v.as_str()).unwrap_or("unknown");
+            let role_str = node_value.get("role").and_then(|v| v.as_str()).unwrap_or("generic");
+            let name = node_value.get("name").and_then(|v| v.as_str()).map(|s| s.to_string());
+            let text = node_value.get("text").and_then(|v| v.as_str()).map(|s| s.to_string());
+            let disabled = node_value.get("disabled").and_then(|v| v.as_bool()).unwrap_or(false);
+            let readonly = node_value.get("readonly").and_then(|v| v.as_bool()).unwrap_or(false);
+            let id = node_value.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let classes = node_value.get("classes").and_then(|v| v.as_str()).unwrap_or("");
+
+            let role = accessibility::AccessibilityRole::from_aria_role(role_str);
+
+            let is_interactive = matches!(
+                role,
+                accessibility::AccessibilityRole::Button
+                    | accessibility::AccessibilityRole::Link
+                    | accessibility::AccessibilityRole::Textbox
+                    | accessibility::AccessibilityRole::Checkbox
+                    | accessibility::AccessibilityRole::Radio
+                    | accessibility::AccessibilityRole::Combobox
+            ) || matches!(
+                tag,
+                "button" | "a" | "input" | "select" | "textarea"
+            );
+
+            if is_interactive {
+                interactive_count += 1;
+            }
+
+            let node = accessibility::AccessibilityNode {
+                node_id: Some(format!("node_{}", i)),
+                role,
+                name,
+                description: None,
+                value: None,
+                bounds: None,
+                focused: false,
+                expanded: None,
+                selected: None,
+                checked: None,
+                required: None,
+                readonly: Some(readonly),
+                disabled: Some(disabled),
+                invalid: None,
+                child_ids: Vec::new(),
+                dom_id: if !id.is_empty() { Some(id.to_string()) } else { None },
+                classes: if !classes.is_empty() {
+                    classes.split_whitespace().map(|s| s.to_string()).collect()
+                } else {
+                    Vec::new()
+                },
+                tag_name: Some(tag.to_string()),
+                text_content: text,
+                level: None,
+                sort_order: None,
+                autocomplete: None,
+                has_popup: None,
+                role_description: None,
+                live: None,
+                aria_props: std::collections::HashMap::new(),
+            };
+
+            tree_nodes.insert(format!("node_{}", i), node);
+        }
+
+        let root = tree_nodes.get("node_0").cloned().unwrap_or_default();
+
+        Ok(accessibility::AccessibilityTree {
+            root,
+            nodes: tree_nodes,
+            title: None,
+            url: None,
+            node_count: nodes.len(),
+            interactive_count,
+        })
+    }
+
+    /// Extract accessibility info for a specific element
+    #[cfg(feature = "browser")]
+    async fn extract_element_accessibility(
+        &self,
+        page: &Page,
+        selector: &str,
+    ) -> Result<accessibility::AccessibilityNode, String> {
+        let script = format!(
+            r#"
+            (() => {{
+                const el = document.querySelector({});
+                if (!el) return {{ error: 'Element not found' }};
+
+                const tag = el.tagName.toLowerCase();
+                const role = el.getAttribute('role') ||
+                            (typeof el.role === 'string' ? el.role : tag);
+
+                const name = el.getAttribute('aria-label') ||
+                            el.getAttribute('aria-label') ||
+                            el.getAttribute('alt') ||
+                            el.getAttribute('name') ||
+                            el.textContent.trim().substring(0, 200) ||
+                            el.getAttribute('title') ||
+                            '';
+
+                const isInput = tag === 'input' || tag === 'textarea';
+                const inputType = isInput ? (el.type || 'text') : tag;
+
+                return {{
+                    tag,
+                    role,
+                    name,
+                    type: inputType,
+                    id: el.id || '',
+                    classes: el.className || '',
+                    disabled: el.hasAttribute('disabled'),
+                    readonly: el.hasAttribute('readonly') || el.hasAttribute('aria-readonly'),
+                    required: el.hasAttribute('required'),
+                    checked: el.checked,
+                    value: el.value || '',
+                    tagName: tag,
+                    text: el.textContent.trim().substring(0, 100)
+                }};
+            }})()
+            "#,
+            serde_json::json!(selector)
+        );
+
+        let result: serde_json::Value = page
+            .evaluate(&script)
+            .await
+            .map_err(|e| format!("Failed to evaluate: {}", e))?
+            .value
+            .ok_or_else(|| "No value returned".to_string())?;
+
+        if let Some(err) = result.get("error") {
+            return Err(err.as_str().unwrap_or("Unknown error").to_string());
+        }
+
+        let tag = result.get("tag").and_then(|v| v.as_str()).unwrap_or("unknown");
+        let role_str = result.get("role").and_then(|v| v.as_str()).unwrap_or("generic");
+        let name = result.get("name").and_then(|v| v.as_str()).map(|s| s.to_string());
+        let disabled = result.get("disabled").and_then(|v| v.as_bool()).unwrap_or(false);
+        let readonly = result.get("readonly").and_then(|v| v.as_bool()).unwrap_or(false);
+        let required = result.get("required").and_then(|v| v.as_bool()).unwrap_or(false);
+        let checked = result.get("checked").and_then(|v| v.as_bool());
+        let value = result.get("value").and_then(|v| v.as_str()).map(|s| s.to_string());
+        let id = result.get("id").and_then(|v| v.as_str()).unwrap_or("");
+        let classes = result.get("classes").and_then(|v| v.as_str()).unwrap_or("");
+        let text = result.get("text").and_then(|v| v.as_str()).map(|s| s.to_string());
+
+        let role = accessibility::AccessibilityRole::from_aria_role(role_str);
+
+        Ok(accessibility::AccessibilityNode {
+            node_id: None,
+            role,
+            name,
+            description: None,
+            value,
+            bounds: None,
+            focused: false,
+            expanded: None,
+            selected: None,
+            checked,
+            required: Some(required),
+            readonly: Some(readonly),
+            disabled: Some(disabled),
+            invalid: None,
+            child_ids: Vec::new(),
+            dom_id: if !id.is_empty() { Some(id.to_string()) } else { None },
+            classes: if !classes.is_empty() {
+                classes.split_whitespace().map(|s| s.to_string()).collect()
+            } else {
+                Vec::new()
+            },
+            tag_name: Some(tag.to_string()),
+            text_content: text,
+            level: None,
+            sort_order: None,
+            autocomplete: None,
+            has_popup: None,
+            role_description: None,
+            live: None,
+            aria_props: std::collections::HashMap::new(),
+        })
+    }
 }
 
 /// Browser status information
@@ -678,6 +1097,48 @@ impl BrowserManager {
     }
 
     pub async fn close_tab(&self, _tab_id: &str) -> Result<ToolOutput, ToolError> {
+        Err(ToolError::Disabled(
+            "Browser automation feature not compiled. Enable 'browser' feature.".to_string(),
+        ))
+    }
+
+    pub async fn get_accessibility_snapshot(&self, _tab_id: &str) -> Result<ToolOutput, ToolError> {
+        Err(ToolError::Disabled(
+            "Browser automation feature not compiled. Enable 'browser' feature.".to_string(),
+        ))
+    }
+
+    pub async fn get_element_accessibility(
+        &self,
+        _tab_id: &str,
+        _selector: &str,
+    ) -> Result<ToolOutput, ToolError> {
+        Err(ToolError::Disabled(
+            "Browser automation feature not compiled. Enable 'browser' feature.".to_string(),
+        ))
+    }
+
+    pub async fn find_elements_by_text(
+        &self,
+        _tab_id: &str,
+        _search_text: &str,
+    ) -> Result<ToolOutput, ToolError> {
+        Err(ToolError::Disabled(
+            "Browser automation feature not compiled. Enable 'browser' feature.".to_string(),
+        ))
+    }
+
+    pub async fn get_aria_snapshot(
+        &self,
+        _tab_id: &str,
+        _interactive_only: bool,
+    ) -> Result<ToolOutput, ToolError> {
+        Err(ToolError::Disabled(
+            "Browser automation feature not compiled. Enable 'browser' feature.".to_string(),
+        ))
+    }
+
+    pub async fn get_accessibility_stats(&self, _tab_id: &str) -> Result<ToolOutput, ToolError> {
         Err(ToolError::Disabled(
             "Browser automation feature not compiled. Enable 'browser' feature.".to_string(),
         ))

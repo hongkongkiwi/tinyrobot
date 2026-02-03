@@ -1,13 +1,17 @@
 //! Metrics collection and reporting
 //!
 //! Provides basic metrics for observability including request counts,
-//! latency tracking, and component health status.
+//! latency tracking, component health status, and Prometheus HTTP endpoint.
 
+use axum::http::{header, StatusCode};
+use axum::response::{IntoResponse, Response};
 use parking_lot::RwLock;
 use std::collections::HashMap;
+use std::fmt::Write as FmtWrite;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use std::sync::OnceLock;
 
 /// Counter metric type
 #[derive(Debug, Default)]
@@ -142,6 +146,99 @@ impl Histogram {
 impl Default for Histogram {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Label-vector variants for Prometheus-style labeled metrics
+// ---------------------------------------------------------------------------
+
+/// Counter with labels for multi-dimensional metrics
+#[derive(Debug, Clone)]
+pub struct CounterVec {
+    name: String,
+    label_names: Vec<String>,
+    entries: Arc<RwLock<HashMap<Vec<String>, Arc<Counter>>>>,
+}
+
+impl CounterVec {
+    /// Create a new counter vector
+    pub fn new(name: &str, label_names: &[&str]) -> Self {
+        Self {
+            name: name.to_string(),
+            label_names: label_names.iter().map(|s| s.to_string()).collect(),
+            entries: Arc::new(RwLock::new(HashMap::new())),
+        }
+    }
+
+    /// Increment counter for the given label values
+    pub fn inc(&self, label_values: &[&str]) {
+        self.with_counter(label_values, |c| c.inc());
+    }
+
+    /// Add to counter for the given label values
+    pub fn add(&self, label_values: &[&str], amount: u64) {
+        self.with_counter(label_values, |c| c.add(amount));
+    }
+
+    fn with_counter<F>(&self, label_values: &[&str], f: F)
+    where
+        F: FnOnce(&Counter),
+    {
+        let key: Vec<String> = label_values.iter().map(|s| s.to_string()).collect();
+        let mut map = self.entries.write();
+        let counter = map.entry(key).or_insert_with(|| Arc::new(Counter::new()));
+        f(counter);
+    }
+
+    /// Get all label values and their counts
+    pub fn iter(&self) -> Vec<(Vec<String>, u64)> {
+        let map = self.entries.read();
+        let mut items: Vec<_> = map.iter().map(|(k, v)| (k.clone(), v.get())).collect();
+        items.sort_by(|a, b| a.0.cmp(&b.0));
+        items
+    }
+}
+
+/// Gauge with labels for multi-dimensional metrics
+#[derive(Debug, Clone)]
+pub struct GaugeVec {
+    name: String,
+    label_names: Vec<String>,
+    entries: Arc<RwLock<HashMap<Vec<String>, Arc<Gauge>>>>,
+}
+
+impl GaugeVec {
+    /// Create a new gauge vector
+    pub fn new(name: &str, label_names: &[&str]) -> Self {
+        Self {
+            name: name.to_string(),
+            label_names: label_names.iter().map(|s| s.to_string()).collect(),
+            entries: Arc::new(RwLock::new(HashMap::new())),
+        }
+    }
+
+    /// Set gauge value for the given label values
+    pub fn set(&self, label_values: &[&str], value: u64) {
+        self.with_gauge(label_values, |g| g.set(value));
+    }
+
+    fn with_gauge<F>(&self, label_values: &[&str], f: F)
+    where
+        F: FnOnce(&Gauge),
+    {
+        let key: Vec<String> = label_values.iter().map(|s| s.to_string()).collect();
+        let mut map = self.entries.write();
+        let gauge = map.entry(key).or_insert_with(|| Arc::new(Gauge::new()));
+        f(gauge);
+    }
+
+    /// Get all label values and their values
+    pub fn iter(&self) -> Vec<(Vec<String>, u64)> {
+        let map = self.entries.read();
+        let mut items: Vec<_> = map.iter().map(|(k, v)| (k.clone(), v.get())).collect();
+        items.sort_by(|a, b| a.0.cmp(&b.0));
+        items
     }
 }
 
@@ -295,7 +392,6 @@ impl MetricsRegistry {
 }
 
 /// Global metrics registry singleton
-use std::sync::OnceLock;
 static GLOBAL_REGISTRY: OnceLock<Arc<MetricsRegistry>> = OnceLock::new();
 
 /// Get the global metrics registry
@@ -552,4 +648,188 @@ mod tests {
         // Should be the same instance
         assert!(Arc::ptr_eq(&registry1, &registry2));
     }
+}
+
+// ---------------------------------------------------------------------------
+// HTTP Handler for /metrics endpoint
+// ---------------------------------------------------------------------------
+
+/// Render a counter vector in Prometheus format
+fn render_counter_vec(out: &mut String, name: &str, label_names: &[&str], entries: &[(Vec<String>, u64)]) {
+    let _ = writeln!(out, "# HELP {} Total count\n# TYPE {} counter", name, name);
+    for (labels, value) in entries {
+        let label_str = format_labels(label_names, labels);
+        let _ = writeln!(out, "{}{} {}", name, label_str, value);
+    }
+}
+
+/// Render a gauge vector in Prometheus format
+fn render_gauge_vec(out: &mut String, name: &str, label_names: &[&str], entries: &[(Vec<String>, u64)]) {
+    let _ = writeln!(out, "# HELP {} Current value\n# TYPE {} gauge", name, name);
+    for (labels, value) in entries {
+        let label_str = format_labels(label_names, labels);
+        let _ = writeln!(out, "{}{} {}", name, label_str, value);
+    }
+}
+
+/// Format labels for Prometheus output
+fn format_labels(names: &[&str], values: &[String]) -> String {
+    let mut buf = String::from("{");
+    for (i, (name, value)) in names.iter().zip(values.iter()).enumerate() {
+        if i > 0 {
+            buf.push(',');
+        }
+        let _ = write!(buf, "{}=\"{}\"", name, escape_label_value(value));
+    }
+    buf.push('}');
+    buf
+}
+
+/// Escape special characters in label values
+fn escape_label_value(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+}
+
+/// Axum handler that returns all metrics in Prometheus text exposition format
+pub async fn metrics_handler() -> impl IntoResponse {
+    let body = prometheus_exposition_with_vecs();
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8")
+        .body(body)
+        .unwrap()
+}
+
+/// Render all metrics including label vectors in Prometheus format
+fn prometheus_exposition_with_vecs() -> String {
+    let mut output = String::new();
+
+    // Uptime gauge
+    output.push_str("# HELP carapace_uptime_seconds Seconds since carapace started\n");
+    output.push_str("# TYPE carapace_uptime_seconds gauge\n");
+    output.push_str("carapace_uptime_seconds 0\n\n");
+
+    // Standard counter vectors
+    render_counter_vec(
+        &mut output,
+        "carapace_http_requests_total",
+        &["method", "path", "status"],
+        &http_requests_counter().iter(),
+    );
+    render_counter_vec(
+        &mut output,
+        "carapace_ws_messages_total",
+        &["method"],
+        &ws_messages_counter().iter(),
+    );
+    render_counter_vec(
+        &mut output,
+        "carapace_agent_runs_total",
+        &["provider", "model"],
+        &agent_runs_counter().iter(),
+    );
+    render_counter_vec(
+        &mut output,
+        "carapace_rate_limit_hits_total",
+        &["endpoint"],
+        &rate_limit_hits_counter().iter(),
+    );
+
+    // Standard gauge vectors
+    render_gauge_vec(
+        &mut output,
+        "carapace_ws_connections_active",
+        &["channel"],
+        &ws_connections_gauge().iter(),
+    );
+    render_gauge_vec(
+        &mut output,
+        "carapace_sessions_active",
+        &["channel"],
+        &sessions_gauge().iter(),
+    );
+
+    // Use global registry for basic metrics
+    let registry = global_registry();
+
+    // Counters
+    let counters = registry.counters.read();
+    for (name, counter) in counters.iter() {
+        let _ = writeln!(output, "# HELP {} {}\n# TYPE {} counter", name, name, name);
+        let _ = writeln!(output, "{} {}", name, counter.get());
+    }
+
+    // Gauges
+    let gauges = registry.gauges.read();
+    for (name, gauge) in gauges.iter() {
+        let _ = writeln!(output, "# HELP {} {}\n# TYPE {} gauge", name, name, name);
+        let _ = writeln!(output, "{} {}", name, gauge.get());
+    }
+
+    // Histograms
+    let histograms = registry.histograms.read();
+    for (name, hist) in histograms.iter() {
+        let _ = writeln!(output, "# HELP {} Request latency in milliseconds\n# TYPE {} histogram", name, name);
+        let _ = writeln!(output, "{}_sum {}", name, hist.sum());
+        let _ = writeln!(output, "{}_count {}", name, hist.count());
+
+        for (bound, count) in hist.buckets() {
+            let _ = writeln!(output, "{}_bucket{{le={}}} {}", name, bound, count);
+        }
+        let _ = writeln!(output, "{}_bucket{{le=\"+Inf\"}} {}\n", name, hist.count());
+    }
+
+    output
+}
+
+// ---------------------------------------------------------------------------
+// Standard metrics (convenience handles)
+// ---------------------------------------------------------------------------
+
+/// Global standard counter vectors (lazily initialized)
+static STD_HTTP_REQUESTS: OnceLock<CounterVec> = OnceLock::new();
+static STD_WS_MESSAGES: OnceLock<CounterVec> = OnceLock::new();
+static STD_AGENT_RUNS: OnceLock<CounterVec> = OnceLock::new();
+static STD_RATE_LIMIT_HITS: OnceLock<CounterVec> = OnceLock::new();
+
+/// Global standard gauge vectors (lazily initialized)
+static STD_WS_CONNECTIONS: OnceLock<GaugeVec> = OnceLock::new();
+static STD_SESSIONS: OnceLock<GaugeVec> = OnceLock::new();
+
+/// Get or create the HTTP requests counter
+pub fn http_requests_counter() -> &'static CounterVec {
+    STD_HTTP_REQUESTS.get_or_init(|| {
+        CounterVec::new("carapace_http_requests_total", &["method", "path", "status"])
+    })
+}
+
+/// Get or create the WebSocket messages counter
+pub fn ws_messages_counter() -> &'static CounterVec {
+    STD_WS_MESSAGES.get_or_init(|| CounterVec::new("carapace_ws_messages_total", &["method"]))
+}
+
+/// Get or create the agent runs counter
+pub fn agent_runs_counter() -> &'static CounterVec {
+    STD_AGENT_RUNS.get_or_init(|| CounterVec::new("carapace_agent_runs_total", &["provider", "model"]))
+}
+
+/// Get or create the rate limit hits counter
+pub fn rate_limit_hits_counter() -> &'static CounterVec {
+    STD_RATE_LIMIT_HITS.get_or_init(|| {
+        CounterVec::new("carapace_rate_limit_hits_total", &["endpoint"])
+    })
+}
+
+/// Get or create the WebSocket connections gauge
+pub fn ws_connections_gauge() -> &'static GaugeVec {
+    STD_WS_CONNECTIONS.get_or_init(|| {
+        GaugeVec::new("carapace_ws_connections_active", &["channel"])
+    })
+}
+
+/// Get or create the sessions gauge
+pub fn sessions_gauge() -> &'static GaugeVec {
+    STD_SESSIONS.get_or_init(|| GaugeVec::new("carapace_sessions_active", &["channel"]))
 }

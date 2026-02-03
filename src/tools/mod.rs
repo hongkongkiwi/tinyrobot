@@ -43,6 +43,18 @@ pub enum ToolError {
     SerializationError(#[from] serde_json::Error),
 }
 
+impl From<String> for ToolError {
+    fn from(s: String) -> Self {
+        ToolError::ExecutionError(s)
+    }
+}
+
+impl From<&str> for ToolError {
+    fn from(s: &str) -> Self {
+        ToolError::ExecutionError(s.to_string())
+    }
+}
+
 /// Result type for tool operations
 pub type Result<T> = std::result::Result<T, ToolError>;
 
@@ -211,11 +223,18 @@ pub fn create_registry_with_builtins() -> ToolRegistry {
     registry.register(Arc::new(builtins::WebSearchTool::new()));
     registry.register(Arc::new(builtins::WebFetchTool::new()));
 
+    // Register PDF document processing tool
+    registry.register(Arc::new(builtins::PdfTool::new()));
+
     // Register Ralph Loop tools for iterative refinement
     registry.register(Arc::new(builtins::ReviewCodeTool::new()));
     registry.register(Arc::new(builtins::ApplyRefinementTool::new()));
     registry.register(Arc::new(builtins::GetRefinementHistoryTool));
     registry.register(Arc::new(builtins::RalphLoopStatusTool));
+
+    // Register math and time tools
+    registry.register(Arc::new(builtins::MathEvalTool));
+    registry.register(Arc::new(builtins::CurrentTimeTool));
 
     registry
 }

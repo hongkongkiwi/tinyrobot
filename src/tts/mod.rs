@@ -1,12 +1,14 @@
 //! Text-to-Speech (TTS) Module
 //!
-//! Provides TTS functionality with multiple providers including Edge TTS.
+//! Provides TTS functionality with multiple providers including Edge TTS and Sherpa ONNX.
 
 pub mod config;
 pub mod providers;
+pub mod sherpa_onnx;
 
 pub use config::*;
 pub use providers::*;
+pub use sherpa_onnx::*;
 
 use thiserror::Error;
 

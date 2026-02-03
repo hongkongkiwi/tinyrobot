@@ -1,40 +1,19 @@
-//! Media pipeline module
 //!
-//! Provides media fetching and storage with security protections:
+//! # PDF Processing
 //!
-//! - **MediaFetcher**: HTTP/HTTPS media fetching with comprehensive SSRF protection
-//!   - Blocks private IP ranges, localhost, cloud metadata endpoints
-//!   - DNS resolution with IP validation and pinning (prevents DNS rebinding)
-//!   - Redirects disabled (prevents redirect-based SSRF bypass)
-//!   - Streaming with size limits
+//! Provides PDF document parsing and text extraction:
 //!
-//! - **MediaStore**: Temporary file storage with automatic cleanup
-//!   - Configurable size limits per file
-//!   - TTL-based expiration
-//!   - Concurrent-safe operations
-//!   - Background cleanup task
+//! - **PdfDocument**: High-level PDF document handling
+//! - **PdfPage**: Individual page operations
+//! - **Text extraction**: Extract text content from PDF pages
+//! - **Metadata**: Read document metadata and properties
+//! - **Search**: Search within PDF documents
 //!
-//! # Example
-//!
-//! ```ignore
-//! use tinyrobot::media::{MediaFetcher, MediaStore, FetchConfig, StoreConfig};
-//!
-//! // Fetch media with SSRF protection
-//! let fetcher = MediaFetcher::new();
-//! let result = fetcher.fetch("https://example.com/image.png").await?;
-//!
-//! // Store the fetched media
-//! let store = MediaStore::new(StoreConfig::default()).await?;
-//! let metadata = store.store(result.bytes, result.content_type).await?;
-//!
-//! println!("Stored at: {:?}, size: {}", metadata.path, metadata.size);
-//!
-//! // Cleanup expired files
-//! let removed = store.cleanup().await?;
-//! ```
 
 pub mod fetch;
 pub mod store;
+pub mod pdf;
+pub mod pdf_impl;
 
 // Re-export commonly used types
 pub use fetch::{
@@ -44,4 +23,9 @@ pub use fetch::{
 pub use store::{
     MediaMetadata, MediaStore, StoreConfig, StoreError, DEFAULT_CLEANUP_INTERVAL_SECS,
     DEFAULT_MAX_FILE_SIZE, DEFAULT_TTL_SECS,
+};
+// Re-export PDF types
+pub use pdf::{
+    LoadConfig, PdfConfig, PdfError, PdfImage, PdfMetadata, PdfPageInfo, PdfTextExtractor,
+    SearchResult, TextExtractOptions,
 };

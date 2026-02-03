@@ -1,0 +1,146 @@
+# AppArmor profile for Carapace sandbox containers
+# This profile provides additional security hardening beyond seccomp
+
+#include <tunables/global>
+
+profile docker-carapace-sandbox flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+  #include <abstractions/bash>
+  #include <abstractions/consoles>
+  #include <abstractions/nameservice>
+
+  # Deny dangerous capabilities
+  deny capability sys_admin,
+  deny capability sys_module,
+  deny capability sys_rawio,
+  deny capability sys_time,
+  deny capability sys_ptrace,
+  deny capability sys_pacct,
+  deny capability sys_boot,
+  deny capability sys_nice,
+  deny capability sys_resource,
+  deny capability mknod,
+  deny capability setuid,
+  deny capability setgid,
+  deny capability net_admin,
+  deny capability net_raw,
+  deny capability ipc_lock,
+  deny capability ipc_owner,
+  deny capability lease,
+  deny capability audit_control,
+  deny capability audit_write,
+  deny capability setfcap,
+  deny capability mac_override,
+  deny capability mac_admin,
+
+  # Allow basic file access
+  / r,
+  /** r,
+
+  # Allow workspace access
+  /workspace/** rwk,
+  /agent/** rwk,
+  /tmp/** rwk,
+  /var/tmp/** rwk,
+  /run/** rwk,
+
+  # Allow execution of common binaries
+  /bin/** rix,
+  /sbin/** rix,
+  /usr/bin/** rix,
+  /usr/sbin/** rix,
+  /usr/local/bin/** rix,
+  /usr/local/sbin/** rix,
+
+  # Deny access to sensitive kernel interfaces
+  deny /proc/sys/** w,
+  deny /proc/sysrq-trigger rw,
+  deny /proc/kcore rw,
+  deny /proc/kmem rw,
+  deny /proc/kallsyms rw,
+  deny /proc/timer_list rw,
+  deny /proc/sched_debug rw,
+  deny /proc/{*,**}/{cmdline,environ,maps,mem,root,fd,fdinfo,cwd,exe} r,
+  deny /sys/** w,
+  deny /sys/firmware/** rw,
+  deny /sys/kernel/** rw,
+  deny /sys/power/** rw,
+
+  # Allow necessary /proc access
+  /proc/ r,
+  /proc/** r,
+  /proc/[0-9]*/attr/current rw,
+  /proc/[0-9]*/fd/ r,
+  /proc/[0-9]*/task/[0-9]*/attr/current rw,
+
+  # Allow necessary /sys access
+  /sys/ r,
+  /sys/devices/system/cpu/ r,
+  /sys/devices/system/cpu/** r,
+
+  # Deny access to device files
+  deny /dev/mem rw,
+  deny /dev/kmem rw,
+  deny /dev/port rw,
+  deny /dev/zero rw,
+  deny /dev/full rw,
+  /dev/random r,
+  /dev/urandom r,
+
+  # Allow basic device access
+  /dev/null rw,
+  /dev/zero rw,
+  /dev/random r,
+  /dev/urandom r,
+  /dev/tty rw,
+  /dev/console rw,
+  /dev/pts/* rw,
+  /dev/ptmx rw,
+
+  # Deny network raw access (unless explicitly needed)
+  deny network raw,
+  deny network packet,
+
+  # Allow basic networking
+  network inet stream,
+  network inet6 stream,
+  network unix stream,
+  network unix dgram,
+
+  # Deny mounting
+  deny mount,
+  deny remount,
+  deny umount,
+
+  # Deny module loading
+  deny /lib/modules/** w,
+  deny /usr/lib/modules/** w,
+
+  # Deny access to bootloader
+  deny /boot/** w,
+  deny /vmlinuz* rw,
+  deny /initrd* rw,
+
+  # Deny access to security-sensitive files
+  deny /etc/shadow rw,
+  deny /etc/gshadow rw,
+  deny /etc/passwd w,
+  deny /etc/group w,
+  deny /etc/hosts w,
+  deny /etc/resolv.conf w,
+
+  # Allow reading standard config
+  /etc/** r,
+
+  # Deny ptrace (process tracing)
+  deny ptrace,
+
+  # Deny capability changes
+  deny setcap,
+
+  # Allow signals to/from same profile
+  signal peer=docker-carapace-sandbox,
+
+  # Deny dangerous signal sending
+  deny signal (send) set=(kill,term,int,hup,stop,cont),
+}

@@ -39,8 +39,11 @@ pub mod credentials;
 pub mod cron;
 pub mod db;
 pub mod devices;
+pub mod discovery;
 pub mod exec;
+pub mod extensions;
 pub mod flows;
+pub mod gateway;
 pub mod guardrails;
 pub mod heartbeat;
 pub mod hooks;
@@ -67,12 +70,18 @@ pub mod server;
 pub mod sessions;
 pub mod skills;
 pub mod studio;
+pub mod tailscale;
+pub mod tls;
 pub mod tools;
 pub mod tracing;
 pub mod tts;
 pub mod ui;
 pub mod usage;
 pub mod voice;
+
+// Sandbox module for agent isolation using Docker containers
+#[cfg(feature = "sandbox")]
+pub mod sandbox;
 
 // Re-exports for convenient access
 pub use net::mcp::{

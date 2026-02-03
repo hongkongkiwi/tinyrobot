@@ -2,7 +2,7 @@
 //!
 //! Text-to-speech provider implementations.
 
-use super::{Result, TtsConfig, TtsError, TtsMode, TtsProvider};
+use super::{Result, SherpaOnnxConfig, SherpaOnnxProvider, TtsConfig, TtsError, TtsMode, TtsProvider};
 use async_trait::async_trait;
 
 /// TTS provider trait
@@ -213,6 +213,25 @@ impl TtsManager {
                     .clone()
                     .ok_or_else(|| TtsError::ConfigError("OpenAI API key required".to_string()))?;
                 Box::new(OpenAiTtsProvider::new(api_key))
+            }
+            TtsProvider::SherpaOnnx => {
+                let sherpa_config = SherpaOnnxConfig {
+                    runtime_dir: config
+                        .sherpa_onnx_runtime_dir
+                        .clone()
+                        .map_or_else(|| "~/.carapace/tools/sherpa-onnx/runtime".into(), |p| p.into()),
+                    model_dir: config
+                        .sherpa_onnx_model_dir
+                        .clone()
+                        .map_or_else(|| "~/.carapace/tools/sherpa-onnx/models".into(), |p| p.into()),
+                    model_file: None,
+                    tokens_file: None,
+                    data_dir: None,
+                    speed: config.speed,
+                    volume: config.volume,
+                };
+                let sherpa_provider = SherpaOnnxProvider::new(sherpa_config)?;
+                Box::new(sherpa_provider)
             }
             _ => Box::new(EdgeTtsProvider::new()), // Fallback to Edge
         };

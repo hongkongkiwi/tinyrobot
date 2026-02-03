@@ -37,17 +37,16 @@
 //! }).unwrap();
 //! ```
 
-pub mod audit;
-pub mod buffer;
-
 // Re-export audit logging types
 pub use audit::{
-    audit_logger, init_audit_logging, log_auth_attempt, log_authorization_failure,
-    log_config_change, log_device_pairing, log_device_unpairing, log_plugin_install,
-    log_plugin_update, log_rate_limit_violation, log_token_generation, log_token_revocation,
-    AuditAction, AuditActor, AuditConfig, AuditEntry, AuditError, AuditEventType, AuditLogger,
-    AuditMetadata, AuditResource, AuditSeverity,
+    audit, log_auth_attempt, log_authorization_failure, log_config_change, log_device_pairing,
+    log_device_unpairing, log_plugin_install, log_plugin_update, log_rate_limit_violation,
+    log_token_generation, log_token_revocation, recent_audit_events, AuditEntry, AuditEvent,
+    AuditLog,
 };
+
+pub mod audit;
+pub mod buffer;
 
 use std::fs::File;
 use std::io;

@@ -6,11 +6,14 @@ pub mod browser;
 pub mod database;
 pub mod files;
 pub mod memory;
+pub mod pdf;
 pub mod ralph_loop;
 pub mod screen;
 pub mod todo;
 pub mod vision;
 pub mod web;
+pub mod math;
+pub mod current_time;
 pub use browser::{
     BrowserClickTool, BrowserConsoleTool, BrowserNavigateTool, BrowserScreenshotTool,
     BrowserScrollTool, BrowserSnapshotTool, BrowserStartTool, BrowserStopTool, BrowserTabsTool,
@@ -19,6 +22,7 @@ pub use browser::{
 pub use database::{DatabaseConfig, PostgresConfig, PostgresQueryTool, RedisConfig, RedisTool};
 pub use files::{ApplyPatchTool, ListDirectoryTool, ReadFileTool, SearchFilesTool, WriteFileTool};
 pub use memory::{MemoryAddTool, MemorySearchTool, MemoryStatsTool};
+pub use pdf::{PdfTool};
 pub use ralph_loop::{
     ApplyRefinementTool, GetRefinementHistoryTool, RalphLoopStatusTool, ReviewCodeTool,
 };
@@ -28,6 +32,8 @@ pub use vision::{
     VisionRequest, VisionResponse, VisionTool,
 };
 pub use web::{SearchProvider, WebFetchConfig, WebFetchTool, WebSearchConfig, WebSearchTool};
+pub use math::MathEvalTool;
+pub use current_time::CurrentTimeTool;
 
 use super::{Tool, ToolOutput};
 use crate::tools::ToolError;

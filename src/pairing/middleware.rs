@@ -160,7 +160,7 @@ mod tests {
     use std::time::Duration;
 
     fn create_test_registry() -> Arc<PairingRegistry> {
-        Arc::new(PairingRegistry::new(Duration::from_secs(3600)))
+        Arc::new(PairingRegistry::new())
     }
 
     fn create_pairing_policy() -> DmPolicyConfig {
@@ -170,6 +170,8 @@ mod tests {
             blocklist: vec![],
             pairing_timeout_seconds: 3600,
             require_mention_in_groups: false,
+            log_dms: true,
+            max_concurrent: 100,
         }
     }
 
@@ -177,10 +179,8 @@ mod tests {
     fn test_open_policy_allows_all() {
         let registry = create_test_registry();
         let middleware = PairingMiddleware::new(registry);
-        let policy = DmPolicyConfig {
-            policy: DmPolicy::Open,
-            ..create_pairing_policy()
-        };
+        let mut policy = create_pairing_policy();
+        policy.policy = DmPolicy::Open;
 
         let result = middleware.check_message("telegram", "user123", None, true, &policy);
         assert!(matches!(result, PairingCheckResult::Allow));
@@ -190,10 +190,8 @@ mod tests {
     fn test_closed_policy_blocks_all() {
         let registry = create_test_registry();
         let middleware = PairingMiddleware::new(registry);
-        let policy = DmPolicyConfig {
-            policy: DmPolicy::Closed,
-            ..create_pairing_policy()
-        };
+        let mut policy = create_pairing_policy();
+        policy.policy = DmPolicy::Closed;
 
         let result = middleware.check_message("telegram", "user123", None, true, &policy);
         assert!(matches!(result, PairingCheckResult::Block));
@@ -217,13 +215,8 @@ mod tests {
     fn test_allowlist_bypasses_pairing() {
         let registry = create_test_registry();
         let middleware = PairingMiddleware::new(registry);
-        let policy = DmPolicyConfig {
-            policy: DmPolicy::Pairing,
-            allowlist: vec!["trusted_user".to_string()],
-            blocklist: vec![],
-            pairing_timeout_seconds: 3600,
-            require_mention_in_groups: false,
-        };
+        let mut policy = create_pairing_policy();
+        policy.allowlist = vec!["trusted_user".to_string()];
 
         let result = middleware.check_message("telegram", "trusted_user", None, true, &policy);
         assert!(matches!(result, PairingCheckResult::Allow));
@@ -233,13 +226,9 @@ mod tests {
     fn test_blocklist_blocks() {
         let registry = create_test_registry();
         let middleware = PairingMiddleware::new(registry);
-        let policy = DmPolicyConfig {
-            policy: DmPolicy::Open,
-            allowlist: vec![],
-            blocklist: vec!["blocked_user".to_string()],
-            pairing_timeout_seconds: 3600,
-            require_mention_in_groups: false,
-        };
+        let mut policy = create_pairing_policy();
+        policy.policy = DmPolicy::Open;
+        policy.blocklist = vec!["blocked_user".to_string()];
 
         let result = middleware.check_message("telegram", "blocked_user", None, true, &policy);
         assert!(matches!(result, PairingCheckResult::Block));

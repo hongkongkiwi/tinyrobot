@@ -51,6 +51,12 @@ impl From<crate::agent::AgentError> for LlmError {
     }
 }
 
+impl From<crate::llm::oauth::OAuthError> for LlmError {
+    fn from(e: crate::llm::oauth::OAuthError) -> Self {
+        LlmError::Provider(e.to_string())
+    }
+}
+
 impl From<LlmError> for crate::agent::AgentError {
     fn from(e: LlmError) -> Self {
         match e {
@@ -217,6 +223,15 @@ pub struct ProviderConfig {
     pub api_key: Option<String>,
     pub base_url: Option<String>,
     pub region: Option<String>, // For AWS Bedrock
+    /// OAuth profile ID to use for this provider.
+    #[serde(default)]
+    pub oauth_profile_id: Option<String>,
+    /// Whether to use OAuth rotation for this provider.
+    #[serde(default)]
+    pub use_oauth_rotation: bool,
+    /// Fallback order of OAuth profiles when rotation is enabled.
+    #[serde(default)]
+    pub oauth_profile_order: Vec<String>,
 }
 
 /// Model alias configuration.

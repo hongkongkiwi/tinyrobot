@@ -17,7 +17,7 @@ use crate::llm::{
 };
 
 use crate::llm::failover::{FailoverManager, FailoverManagerBuilder};
-use crate::llm::oauth::OAuthProfileManager;
+use crate::llm::oauth::{AuthFailureReason, OAuthProfileManager, ProfileId};
 
 /// Configuration for the LLM router.
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -108,6 +108,12 @@ pub struct LlmRouter {
 
     /// OAuth profile manager (if configured).
     oauth_manager: Option<Arc<OAuthProfileManager>>,
+
+    /// Current OAuth profile ID per provider.
+    current_oauth_profile: parking_lot::RwLock<HashMap<String, ProfileId>>,
+
+    /// Provider configurations for OAuth settings.
+    provider_configs: HashMap<String, ProviderConfig>,
 
     /// Usage tracking per provider.
     usage: parking_lot::Mutex<HashMap<String, ProviderUsage>>,
@@ -244,6 +250,8 @@ impl LlmRouter {
             failover_manager,
             health_monitor,
             oauth_manager,
+            current_oauth_profile: parking_lot::RwLock::new(HashMap::new()),
+            provider_configs: config.providers.clone(),
             usage: parking_lot::Mutex::new(HashMap::new()),
             provider_preferences: HashMap::new(),
         })
@@ -272,9 +280,137 @@ impl LlmRouter {
             failover_manager: None,
             health_monitor,
             oauth_manager: None,
+            current_oauth_profile: parking_lot::RwLock::new(HashMap::new()),
+            provider_configs: HashMap::new(),
             usage: parking_lot::Mutex::new(HashMap::new()),
             provider_preferences: HashMap::new(),
         }
+    }
+
+    // ============ OAuth Profile Rotation Methods ============
+
+    /// Get the current OAuth profile ID for a provider.
+    pub fn get_current_oauth_profile(&self, provider: &str) -> Option<ProfileId> {
+        let profiles = self.current_oauth_profile.read();
+        profiles.get(provider).cloned()
+    }
+
+    /// Set the current OAuth profile ID for a provider.
+    pub fn set_current_oauth_profile(&self, provider: &str, profile_id: ProfileId) {
+        let profile_id_clone = profile_id.clone();
+        let mut profiles = self.current_oauth_profile.write();
+        profiles.insert(provider.to_string(), profile_id);
+        tracing::debug!(provider = %provider, profile_id = %profile_id_clone, "OAuth profile selected");
+    }
+
+    /// Handle a rate limit error and rotate to next available profile.
+    pub async fn handle_rate_limit(&self, provider: &str) -> Result<Option<ProfileId>, LlmError> {
+        let oauth_manager = match &self.oauth_manager {
+            Some(m) => m,
+            None => return Ok(None),
+        };
+
+        // Get current profile and mark it as rate limited
+        if let Some(current_profile) = self.get_current_oauth_profile(provider) {
+            oauth_manager.mark_profile_failure(&current_profile, AuthFailureReason::RateLimit).await?;
+            tracing::warn!(profile_id = %current_profile, "OAuth profile rate limited");
+        }
+
+        // Get next available profile
+        match oauth_manager.get_next_available_profile(provider).await {
+            Ok(Some(next_profile)) => {
+                self.set_current_oauth_profile(provider, next_profile.id.clone());
+                tracing::info!(provider = %provider, new_profile = %next_profile.id, "Rotated to next OAuth profile");
+                Ok(Some(next_profile.id))
+            }
+            Ok(None) => {
+                tracing::error!(provider = %provider, "No available OAuth profiles for provider");
+                Err(LlmError::RateLimit)
+            }
+            Err(e) => {
+                tracing::error!(provider = %provider, error = %e, "Failed to get next OAuth profile");
+                Err(e.into())
+            }
+        }
+    }
+
+    /// Handle a billing error for a profile.
+    pub async fn handle_billing_error(&self, provider: &str) -> Result<Option<ProfileId>, LlmError> {
+        let oauth_manager = match &self.oauth_manager {
+            Some(m) => m,
+            None => return Ok(None),
+        };
+
+        if let Some(current_profile) = self.get_current_oauth_profile(provider) {
+            oauth_manager.mark_profile_failure(&current_profile, AuthFailureReason::Billing).await?;
+            tracing::warn!(profile_id = %current_profile, "OAuth profile disabled due to billing");
+        }
+
+        // Try to get next available profile
+        match oauth_manager.get_next_available_profile(provider).await {
+            Ok(Some(next_profile)) => {
+                self.set_current_oauth_profile(provider, next_profile.id.clone());
+                Ok(Some(next_profile.id))
+            }
+            Ok(None) => {
+                Err(LlmError::Provider(format!("All profiles exhausted for {}", provider)))
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Mark the current OAuth profile as successfully used.
+    pub async fn mark_oauth_profile_used(&self, provider: &str) {
+        if let Some(oauth_manager) = &self.oauth_manager {
+            if let Some(profile_id) = self.get_current_oauth_profile(provider) {
+                if let Err(e) = oauth_manager.mark_profile_used(&profile_id).await {
+                    tracing::warn!(profile_id = %profile_id, error = %e, "Failed to mark profile as used");
+                }
+            }
+        }
+    }
+
+    /// Get the OAuth auth header for a provider.
+    pub async fn get_oauth_auth_header(&self, provider: &str) -> Result<Option<String>, LlmError> {
+        let oauth_manager = match &self.oauth_manager {
+            Some(m) => m,
+            None => return Ok(None),
+        };
+
+        let profile_id = match self.get_current_oauth_profile(provider) {
+            Some(id) => id,
+            None => {
+                // Try to get the default profile for the provider
+                let profile = match oauth_manager.get_next_available_profile(provider).await {
+                    Ok(Some(p)) => p,
+                    Ok(None) => return Ok(None),
+                    Err(e) => return Err(e.into()),
+                };
+                self.set_current_oauth_profile(provider, profile.id.clone());
+                profile.id
+            }
+        };
+
+        oauth_manager.get_auth_header(&profile_id).await.map_err(Into::into)
+    }
+
+    /// Check if a provider has OAuth rotation enabled.
+    pub fn is_oauth_rotation_enabled(&self, provider: &str) -> bool {
+        self.provider_configs
+            .get(provider)
+            .map(|c| c.use_oauth_rotation)
+            .unwrap_or(false)
+    }
+
+    /// List available OAuth profiles for a provider.
+    pub async fn list_oauth_profiles(&self, provider: &str) -> Result<Vec<ProfileId>, LlmError> {
+        let oauth_manager = match &self.oauth_manager {
+            Some(m) => m,
+            None => return Ok(vec![]),
+        };
+
+        let profiles = oauth_manager.list_profiles_for_provider(provider).await?;
+        Ok(profiles.into_iter().map(|p| p.id).collect())
     }
 
     /// Resolve a model name (handles aliases).
@@ -604,6 +740,7 @@ pub struct RouterBuilder {
     health_monitor: Option<Arc<ProviderHealthMonitor>>,
     oauth_manager: Option<Arc<OAuthProfileManager>>,
     provider_preferences: HashMap<String, String>,
+    provider_configs: HashMap<String, ProviderConfig>,
 }
 
 impl RouterBuilder {
@@ -654,6 +791,11 @@ impl RouterBuilder {
         self
     }
 
+    pub fn with_provider_config(mut self, name: impl Into<String>, config: ProviderConfig) -> Self {
+        self.provider_configs.insert(name.into(), config);
+        self
+    }
+
     pub fn build(self) -> Result<LlmRouter, LlmError> {
         if self.providers.is_empty() {
             return Err(LlmError::Config(
@@ -690,6 +832,8 @@ impl RouterBuilder {
             failover_manager,
             health_monitor,
             oauth_manager: self.oauth_manager,
+            current_oauth_profile: parking_lot::RwLock::new(HashMap::new()),
+            provider_configs: self.provider_configs,
             usage: parking_lot::Mutex::new(HashMap::new()),
             provider_preferences: self.provider_preferences,
         })

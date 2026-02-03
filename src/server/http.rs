@@ -47,6 +47,7 @@ use crate::hooks::handler::{
 };
 use crate::hooks::registry::{HookMappingContext, HookMappingResult, HookRegistry};
 use crate::plugins::tools::{ToolInvokeContext, ToolInvokeResult, ToolsRegistry};
+use crate::metrics::{self, metrics_handler};
 use crate::server::ws::{handle_socket, ws_handler, WsServerState};
 
 /// Wrapper WebSocket handler that extracts ws_state from AppState
@@ -420,6 +421,9 @@ pub fn create_router_with_state(
     // Health check (unauthenticated, always enabled)
     router = router.route("/health", get(health_handler));
     router = router.route("/ready", get(readiness_handler));
+
+    // Prometheus metrics endpoint (unauthenticated, always enabled)
+    router = router.route("/metrics", get(metrics_handler));
 
     // WebSocket endpoint for admin UI real-time updates
     if state.ws_state.is_some() {

@@ -5,6 +5,7 @@
 
 pub mod hierarchy;
 pub mod hot_reload;
+pub mod watcher;
 
 use parking_lot::RwLock;
 use regex::Regex;
@@ -1079,6 +1080,11 @@ pub use hierarchy::{
 pub use hot_reload::{
     global, init_global, init_global_from_env, start_global, stop_global, ConfigChangeCallback,
     ConfigChangeEvent, ConfigHotReload, FileChangeDetector, HotReloadConfig, HotReloadError,
+};
+
+/// Re-export watcher types
+pub use watcher::{
+    ConfigEvent, ConfigWatcher, ReloadMode, ReloadResult,
 };
 
 /// Load the hierarchical configuration (user + project).
